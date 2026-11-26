@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b1b">
+  <meta name="description" content="从一颗星开始，往下走，还有好多生日祝福。">
+  <title>今天，为你闪耀 · 生日快乐</title>
+  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="album/album.css?v=7">
+  <link rel="stylesheet" href="capsules.css?v=8">
+  <link rel="stylesheet" href="party-room.css?v=11">
+  <link rel="stylesheet" href="party-stars.css?v=11">
+  <noscript><style>.intro-scrim{display:none}.intro-active{overflow:auto!important}.intro-active .hero-copy,.intro-active .next-link{opacity:1!important;transform:none!important}</style></noscript>
+  <script src="config.js?v=8" defer></script>
+  <script src="effects.js?v=12" defer></script>
+  <script src="scene-transition.js?v=10" defer></script>
+  <script src="capsules.js?v=8" defer></script>
+  <script src="party-stars.js?v=10" defer></script>
+  <script src="party-room.js?v=11" defer></script>
+  <script src="main.js?v=9" defer></script>
+</head>
+<body class="intro-active">
+  <canvas class="stars" id="stars" aria-hidden="true"></canvas>
+  <header class="masthead">
+    <a class="wordmark" href="#birthday" aria-label="生日快乐，返回第一屏"><span aria-hidden="true">✦</span> 今天，为你闪耀</a>
+    <button class="bare replay" id="replay" type="button"><span aria-hidden="true">↺</span> 重播开场</button>
+  </header>
+  <nav class="scene-nav" aria-label="跳转到场景">
+    <a href="#birthday" aria-label="生日快乐" aria-current="location"></a>
+    <a href="#wishes" aria-label="漂浮贺卡"></a>
+    <a href="#capsules" aria-label="生日扭蛋机"></a>
+    <a href="#gravity" aria-label="重力开关"></a>
+    <a href="#lights" aria-label="夜城点灯"></a>
+    <a href="#fireworks" aria-label="放烟花"></a>
+  </nav>
+
+  <main id="main">
+    <section class="scene hero" id="birthday" aria-labelledby="birthday-title">
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <p class="english hero-english">Happy<br>Birthday<span>.</span></p>
+          <h1 id="birthday-title" tabindex="-1"><span id="recipient"></span>生日快乐</h1>
+          <p class="description" id="greeting">愿你喜欢的事，都能在新的一岁里慢慢发生。</p>
+          <button class="primary" type="button" id="make-wish"><span aria-hidden="true">✧</span><span>许个愿</span></button>
+          <p class="wish-status" id="wish-status" aria-live="polite"></p>
+        </div>
+        <div class="cake-stage" id="cake-stage" aria-label="一只由星尘组成的粒子蛋糕" role="img">
+          <div class="cake-halo" aria-hidden="true"></div>
+          <i class="orbit orbit-one" aria-hidden="true"></i><i class="orbit orbit-two" aria-hidden="true"></i>
+          <span class="planet planet-lavender" aria-hidden="true"></span>
+          <span class="planet planet-gold" aria-hidden="true"></span>
+          <span class="glint cake-glint" aria-hidden="true">✧</span>
+        </div>
+      </div>
+      <a class="next-link" href="#wishes"><span>继续往下</span><i aria-hidden="true"></i></a>
+    </section>
+
+    <section class="scene wishes" id="wishes" aria-labelledby="wishes-title" data-manual-navigation>
+      <div class="album-stage" id="album-stage" aria-label="三维生日贺卡空间"></div>
+      <div class="album-intro">
+        <h2 id="wishes-title" tabindex="-1">星海里的贺卡</h2>
+        <p class="album-gesture" id="album-gesture">拖动探索 · 滚轮前后移动 · 点击阅读</p>
+        <button class="album-index" id="album-index" type="button" hidden>查看全部贺卡</button>
+      </div>
+      <p class="album-status" id="album-status" role="status" hidden></p>
+      <div class="album-dock" id="album-dock" hidden>
+        <div class="album-dock-row">
+          <nav class="album-layouts" aria-label="贺卡布局">
+            <button data-layout="scatter" aria-pressed="true" type="button"><span aria-hidden="true">⠿</span> 散落</button>
+            <button data-layout="orbit" aria-pressed="false" type="button"><span aria-hidden="true">◎</span> 环流</button>
+            <button data-layout="timeline" aria-pressed="false" type="button"><span aria-hidden="true">▥</span> 序列</button>
+          </nav>
+          <div class="album-camera" role="group" aria-label="相机距离">
+            <button id="album-zoom-out" type="button" aria-label="拉远">−</button>
+            <button id="album-zoom-in" type="button" aria-label="靠近">+</button>
+            <button id="album-reset" type="button">归位</button>
+          </div>
+        </div>
+      </div>
+      <aside class="album-tour" id="album-tour" aria-label="贺卡漫游" hidden>
+        <div class="album-tour-main">
+          <button class="album-play" id="album-play" type="button" aria-pressed="false">随风漫游</button>
+          <button class="album-tune" id="album-more" type="button" aria-expanded="false" aria-controls="album-options">更多</button>
+        </div>
+        <p class="album-caption" id="album-caption"></p>
+        <div class="album-tour-options" id="album-options" hidden>
+          <div class="album-steps" id="album-steps">
+            <button id="album-previous" type="button">上一张</button>
+            <output id="album-position"></output>
+            <button id="album-next" type="button">下一张</button>
+          </div>
+          <div class="album-track" id="album-track" aria-hidden="true"><i></i></div>
+          <div class="album-option-buttons" id="album-cruise-options">
+            <button id="album-speed" type="button">节奏 · 标准</button>
+            <button id="album-direction" type="button">反转方向</button>
+          </div>
+          <div class="album-adjustment" id="album-orbit-options" hidden>
+            <label for="album-orbit-rotation">旋转速度 <output id="album-orbit-rotation-value"></output></label>
+            <input id="album-orbit-rotation" type="range" min="0" max="3" step="0.1" value="1">
+            <label for="album-orbit-vertical">上下速度 <output id="album-orbit-vertical-value"></output></label>
+            <input id="album-orbit-vertical" type="range" min="0" max="12" step="0.25" value="3">
+            <button id="album-orbit-reset" type="button">恢复推荐速度</button>
+          </div>
+          <div class="album-adjustment" id="album-scatter-options" hidden>
+            <div class="album-option-buttons" role="group" aria-label="前后方向">
+              <button id="album-forward" type="button" aria-pressed="true">向前靠近</button>
+              <button id="album-backward" type="button" aria-pressed="false">向后退远</button>
+            </div>
+            <label for="album-depth">前后速度 <output id="album-depth-value"></output></label>
+            <input id="album-depth" type="range" min="0" max="5" step="0.1" value="1">
+          </div>
+        </div>
+      </aside>
+      <nav class="album-portals" aria-label="贺卡页翻页">
+        <a class="album-portal" href="#birthday" data-scene-portal>
+          <span class="album-portal-icon" aria-hidden="true">←</span><span>回生日页</span>
+        </a>
+        <a class="album-portal album-portal-next" href="#capsules" data-scene-portal>
+          <span class="album-portal-icon" aria-hidden="true">→</span><span>去扭蛋机</span>
+        </a>
+      </nav>
+    </section>
+
+    <div class="party-room">
+      <section class="scene room-scene capsule-scene" id="capsules" aria-labelledby="capsules-title">
+        <div class="scene-inner">
+          <div class="section-copy">
+            <h2 id="capsules-title" tabindex="-1">生日扭蛋机</h2>
+            <p class="description">每颗扭蛋都藏着一封生日祝福，翻到背面还有小彩蛋。</p>
+            <div class="capsule-actions">
+              <button class="primary" id="turn-knob" type="button"><span aria-hidden="true">◎</span><span>转一下</span></button>
+              <button class="bare capsule-review" id="capsule-review" type="button" hidden>回看祝福</button>
+            </div>
+            <div class="capsule-feedback">
+              <p id="capsule-result" role="status"></p>
+              <p id="capsule-count" role="status"></p>
+            </div>
+          </div>
+          <div class="machine-art" id="machine-art" data-capsule-theme="amber">
+            <div class="room-spot" aria-hidden="true"></div>
+            <div class="machine">
+              <div class="machine-top" aria-hidden="true"></div>
+              <div class="machine-glass" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="machine-body">
+                <div class="machine-panel">
+                  <button class="knob" id="machine-knob" type="button" aria-label="转一下"></button>
+                  <div class="chute" aria-hidden="true"></div>
+                </div>
+              </div>
+              <div class="machine-base" aria-hidden="true"></div>
+            </div>
+            <span class="rolling-capsule" aria-hidden="true"></span>
+            <div class="capsule-tray" aria-hidden="true"></div>
+            <button class="capsule-pickup" id="capsule-pickup" type="button" aria-label="拆开托盘里的扭蛋" hidden>
+              <span class="capsule-shell" aria-hidden="true"></span>
+              <span class="capsule-pickup-spark" aria-hidden="true">✧</span>
+            </button>
+            <div class="floor-shadow" aria-hidden="true"></div>
+          </div>
+        </div>
+        <a class="next-link" href="#gravity"><span>去失重派对</span><i aria-hidden="true"></i></a>
+
+        <dialog class="capsule-dialog" id="capsule-dialog" aria-label="扭蛋祝福">
+          <div class="capsule-reveal">
+            <article class="capsule-paper">
+              <div class="capsule-paper-face capsule-paper-front">
+                <span class="capsule-paper-stamp" aria-hidden="true"><b>✦</b><i></i><i></i></span>
+                <p class="capsule-paper-label">生日祝福</p>
+                <div class="capsule-paper-copy">
+                  <h3 id="capsule-paper-title"></h3>
+                  <p id="capsule-paper-wish"></p>
+                </div>
+                <div class="capsule-paper-detail" aria-hidden="true"><span></span>✧<span></span></div>
+              </div>
+              <div class="capsule-paper-face capsule-paper-back" aria-hidden="true">
+                <span class="capsule-paper-stamp" aria-hidden="true"><b>✦</b><i></i><i></i></span>
+                <p class="capsule-paper-label">生日彩蛋</p>
+                <div class="capsule-paper-copy">
+                  <h3>再送你一件小事</h3>
+                  <p id="capsule-paper-surprise"></p>
+                </div>
+                <div class="capsule-paper-detail" aria-hidden="true"><span></span>✧<span></span></div>
+              </div>
+            </article>
+          </div>
+          <button class="capsule-close" id="capsule-close" type="button" aria-label="关闭祝福">×</button>
+          <div class="capsule-dialog-actions">
+            <button class="capsule-action" id="capsule-flip" type="button" aria-pressed="false">翻面看彩蛋</button>
+            <button class="capsule-action capsule-repeat" id="capsule-repeat" type="button">再扭一次</button>
+          </div>
+          <div class="capsule-history" aria-label="拆开的祝福" hidden>
+            <button class="bare" id="capsule-previous" type="button">上一张</button>
+            <output id="capsule-paper-position" aria-label="当前祝福"></output>
+            <button class="bare" id="capsule-next" type="button">下一张</button>
+          </div>
+        </dialog>
+      </section>
+
+      <section class="scene room-scene gravity-scene" id="gravity" aria-labelledby="gravity-title">
+        <div class="scene-inner">
+          <div class="section-copy">
+            <h2 id="gravity-title" tabindex="-1">生日派对，<br>暂时失重。</h2>
+            <p class="description" id="party-instructions">桌上的东西都能点。打开失重开关，把飘起来的星星装进金色礼物盒。</p>
+            <button class="primary gravity-switch" id="gravity-toggle" type="button" aria-pressed="false"><span class="switch-track" aria-hidden="true"></span><span id="gravity-label">开启失重</span></button>
+            <div class="party-star-task" id="party-star-task" hidden>
+              <span id="party-star-goal">收集祝福星</span>
+              <output id="party-star-total" aria-label="已收集的祝福星">0 / 3</output>
+              <button class="bare party-star-replay" id="party-star-replay" type="button" hidden>再玩一次</button>
+            </div>
+            <p class="party-feedback" id="party-feedback" role="status"></p>
+          </div>
+          <div class="gravity-art party-art is-offscreen" id="gravity-art" role="group" aria-label="生日派对桌" aria-describedby="party-instructions">
+            <div class="party-window">
+              <i aria-hidden="true"></i>
+              <button class="party-moon" id="party-moon" type="button" aria-label="望向窗外的月亮"></button>
+              <span class="party-meteor" id="party-meteor" aria-hidden="true"></span>
+            </div>
+            <div class="party-pennants" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="party-table" aria-hidden="true"></div>
+            <button class="party-prop" data-party-prop="star" type="button" aria-label="星星气球">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure balloon-figure star-balloon"><i></i><b>✧</b></span></span>
+            </button>
+            <button class="party-prop" data-party-prop="round" type="button" aria-label="珍珠气球">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure balloon-figure round-balloon"><i></i><b>✦</b></span></span>
+            </button>
+            <button class="party-prop" data-party-prop="lilac-gift" type="button" aria-label="紫色礼物" aria-pressed="false">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure gift-figure"><i class="gift-glimmer">✦</i><span class="gift-box"></span><span class="gift-lid"></span></span></span>
+            </button>
+            <button class="party-prop" data-party-prop="cake" type="button" aria-label="点亮杯子蛋糕蜡烛" aria-pressed="true">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure cupcake-figure"><span class="cupcake-cup"></span><span class="cupcake-frosting"></span><span class="cupcake-candle"></span><span class="cupcake-flame"></span></span></span>
+            </button>
+            <button class="party-prop" data-party-prop="gold-gift" type="button" aria-label="金色礼物" aria-pressed="false">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure gift-figure"><i class="gift-glimmer">✷</i><span class="gift-box"></span><span class="gift-lid"></span></span></span>
+              <span class="party-gift-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            </button>
+            <button class="party-prop" data-party-prop="hat" type="button" aria-label="派对尖帽">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure hat-figure"><i></i><b>✦</b></span></span>
+            </button>
+            <button class="party-prop" data-party-prop="horn" type="button" aria-label="彩纸吹龙">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure horn-figure"><i></i><span></span></span></span>
+            </button>
+            <button class="party-prop" data-party-prop="popper" type="button" aria-label="礼花筒">
+              <span class="party-bob" aria-hidden="true"><span class="party-figure popper-figure"><i></i><b>✷</b></span></span>
+            </button>
+            <div class="party-star-layer" id="party-star-layer" role="group" aria-label="漂浮的祝福星" hidden>
+              <button class="party-star" data-scene-drag type="button" aria-label="收集金色祝福星"><span aria-hidden="true">✦</span></button>
+              <button class="party-star" data-scene-drag type="button" aria-label="收集粉色祝福星"><span aria-hidden="true">✦</span></button>
+              <button class="party-star" data-scene-drag type="button" aria-label="收集蓝色祝福星"><span aria-hidden="true">✦</span></button>
+            </div>
+            <button class="party-star-sign" id="party-star-sign" type="button" hidden>
+              <span>生日快乐！</span>
+              <span class="party-sign-message" id="party-sign-message" hidden>愿明年的今天，你有新故事可以讲。</span>
+            </button>
+          </div>
+        </div>
+        <a class="next-link" href="#lights"><span>去小城点灯</span><i aria-hidden="true"></i></a>
+      </section>
+    </div>
+
+    <div class="night" id="night">
+      <div class="city-stage" aria-hidden="true"><canvas id="city"></canvas><canvas id="firework-canvas"></canvas></div>
+      <section class="scene city-scene" id="lights" aria-labelledby="lights-title">
+        <div class="night-copy">
+          <h2 id="lights-title" tabindex="-1">给小城点个灯。</h2>
+          <p class="description">轻点楼房，或横向划过窗户。</p>
+          <button class="subtle" id="light-all" type="button">点亮整座城</button>
+          <p class="night-status" id="light-status" aria-live="polite"></p>
+        </div>
+        <div class="city-hit-area" id="city-hit-area" aria-label="点击或横拖点亮楼房"></div>
+      </section>
+      <section class="scene city-scene finale" id="fireworks" aria-labelledby="fireworks-title">
+        <div class="night-copy">
+          <h2 id="fireworks-title" tabindex="-1">放一场烟花。</h2>
+          <p class="description" id="final-message" aria-live="polite">借这片夜空，好好庆祝一下。</p>
+          <button class="primary" id="launch-fireworks" type="button"><span aria-hidden="true">✦</span><span>放烟花</span></button>
+          <p class="signature" id="signature" hidden></p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog class="card-dialog" id="card-dialog" aria-labelledby="open-card-title">
+    <div class="opened-card" id="opened-card">
+      <button class="round close-card" id="close-card" type="button" aria-label="关闭贺卡">×</button>
+      <span class="opened-symbol" id="open-card-symbol" aria-hidden="true"></span>
+      <h2 id="open-card-title"></h2>
+      <p id="open-card-text"></p>
+      <div class="reader-controls">
+        <button type="button" class="bare" id="reader-prev">上一张</button>
+        <span id="reader-count"></span>
+        <button type="button" class="bare" id="reader-next">下一张</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="album-card-index" id="album-card-index" aria-labelledby="album-index-title">
+    <div class="album-index-heading"><h2 id="album-index-title">全部贺卡</h2><button class="round" type="button" id="album-index-close" aria-label="关闭贺卡目录">×</button></div>
+    <div id="album-card-list" class="album-card-list"></div>
+  </dialog>
+
+  <div class="intro-scrim" id="intro">
+    <div class="intro-rings" aria-hidden="true"></div>
+    <p class="intro-caption" id="intro-caption">生日倒计时</p>
+    <span class="intro-number" id="intro-number" aria-hidden="true">5</span>
+    <button class="bare skip" type="button" id="skip-intro">跳过倒计时</button>
+  </div>
+  <canvas class="cake-canvas" id="cake-canvas" aria-hidden="true"></canvas>
+  <div class="scene-veil" id="scene-veil" aria-hidden="true" hidden></div>
+</body>
+</html>
