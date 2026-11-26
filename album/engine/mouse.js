@@ -4,15 +4,56 @@ import {springStep} from './flow.js?v=20261023-depth1';
 import {ORBIT} from './orbit.js?v=20261023-depth1';
 export class MouseCamera {
   constructor(canvas,camera,onPick){
-    this.canvas=canvas;this.camera=camera;this.onPick=onPick;this.base=new Vector3(0,0,1650);this.velocity=new Vector3();this.parallax=new Vector3();this.pointer={x:0,y:0};this.gesture=null;this.paused=false;this.saved=null;this.travel=0;this.abort=new AbortController();
+    this.canvas=canvas;this.camera=camera;this.onPick=onPick;this.base=new Vector3(0,0,1650);this.velocity=new Vector3();this.parallax=new Vector3();this.pointer={x:0,y:0};this.gesture=null;this.touches=new Map();this.paused=false;this.saved=null;this.travel=0;this.abort=new AbortController();
     const on=(target,type,fn,options={})=>target.addEventListener(type,fn,{...options,signal:this.abort.signal});
-    on(canvas,'pointerdown',e=>this.down(e));on(canvas,'pointermove',e=>this.move(e));on(canvas,'pointerup',e=>this.up(e));on(canvas,'pointercancel',()=>this.cancel());on(canvas,'lostpointercapture',()=>{if(this.gesture)this.cancel();});on(window,'blur',()=>this.cancel());
+    on(canvas,'pointerdown',e=>this.down(e));on(canvas,'pointermove',e=>this.move(e));on(canvas,'pointerup',e=>this.up(e));
+    for (const type of ['pointercancel', 'lostpointercapture']) on(canvas, type, e => {
+      if (this.touches.has(e.pointerId) || this.gesture?.id === e.pointerId) this.cancel();
+    });
+    on(window,'blur',()=>this.cancel());
     on(canvas,'pointerleave',()=>{this.pointer={x:0,y:0};});
     on(canvas,'wheel',e=>{e.preventDefault();if(this.paused)return;this.takeOver();const d=normalizeWheel(e.deltaY,e.deltaMode,canvas.clientHeight);this.velocity.z=clamp(this.velocity.z+d*8,-1800,1800);},{passive:false});this.reset();
   }
-  down(e){if(e.pointerType!=='mouse'||e.button!==0||this.paused)return;this.gesture={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,time:performance.now(),drag:false};this.velocity.set(0,0,0);this.pointer={x:0,y:0};this.canvas.setPointerCapture(e.pointerId);}
+  startDrag(e, drag = false) {
+    this.gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, time: performance.now(), drag };
+    this.velocity.set(0, 0, 0);
+    this.pointer = { x: 0, y: 0 };
+  }
+  touchSpan() {
+    const pair = this.touches.values();
+    const first = pair.next().value, second = pair.next().value;
+    return Math.max(12, Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY));
+  }
+  down(e) {
+    if (e.button !== 0 || this.paused || this.gesture && (e.pointerType !== 'touch' || !this.touches.size)) return;
+    if (e.pointerType !== 'mouse' && e.pointerType !== 'touch') return;
+    this.canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') this.touches.set(e.pointerId, e);
+    if (this.touches.size < 2) {
+      this.startDrag(e);
+      return;
+    }
+    if (!this.gesture.pinch) {
+      this.takeOver();
+      this.velocity.set(0, 0, 0);
+      this.canvas.classList.add('dragging');
+    }
+    this.gesture = { pinch: true, span: this.touchSpan() };
+  }
   move(e){
-    if(e.pointerType!=='mouse'||this.paused)return;const g=this.gesture;
+    if (this.paused) return;
+    const g = this.gesture;
+    if (e.pointerType === 'touch') {
+      if (!this.touches.has(e.pointerId)) return;
+      this.touches.set(e.pointerId, e);
+      if (g.pinch) {
+        const span = this.touchSpan();
+        const depth = this.base.z - 1500 * Math.log(span / g.span);
+        this.base.z = this.mode === 'orbit' ? clamp(depth, ORBIT.minZ, ORBIT.maxZ) : depth;
+        g.span = span;
+        return;
+      }
+    } else if (e.pointerType !== 'mouse') return;
     if(!g){const r=this.canvas.getBoundingClientRect();this.pointer.x=clamp((e.clientX-r.left)/r.width*2-1,-1,1);this.pointer.y=clamp((e.clientY-r.top)/r.height*2-1,-1,1);return;}
     if(g.id!==e.pointerId)return;
     if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>6){if(!g.drag)this.takeOver();g.drag=true;this.canvas.classList.add('dragging');}
@@ -21,8 +62,33 @@ export class MouseCamera {
       this.velocity.x=this.velocity.x*.45+clamp(dx/dt,-2200,2200)*.55;this.velocity.y=this.velocity.y*.45+clamp(dy/dt,-2200,2200)*.55;
     }g.lastX=e.clientX;g.lastY=e.clientY;g.time=performance.now();
   }
-  up(e){const g=this.gesture;if(!g||g.id!==e.pointerId)return;const click=!g.drag&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=6;if(performance.now()-g.time>110)this.velocity.x=this.velocity.y=0;this.gesture=null;this.canvas.classList.remove('dragging');if(this.canvas.hasPointerCapture(e.pointerId))this.canvas.releasePointerCapture(e.pointerId);if(click)this.onPick(e.clientX,e.clientY);}
-  cancel(){const g=this.gesture;this.gesture=null;this.canvas.classList.remove('dragging');this.pointer={x:0,y:0};this.velocity.set(0,0,0);if(g&&this.canvas.hasPointerCapture(g.id))this.canvas.releasePointerCapture(g.id);}
+  up(e) {
+    const g = this.gesture;
+    if (e.pointerType === 'touch' && !this.touches.delete(e.pointerId)) return;
+    if (g?.pinch && e.pointerType === 'touch') {
+      if (this.touches.size >= 2) g.span = this.touchSpan();
+      else if (this.touches.size === 1) {
+        // Continue from the remaining finger without turning the release into a tap.
+        this.startDrag(this.touches.values().next().value, true);
+      }
+    } else if (g?.id === e.pointerId) {
+      this.gesture = null;
+      this.canvas.classList.remove('dragging');
+      if (performance.now() - g.time > 110) this.velocity.x = this.velocity.y = 0;
+      if (!g.drag && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= 6) this.onPick(e.clientX, e.clientY);
+    }
+    if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+  }
+  cancel() {
+    const captured = new Set(this.touches.keys());
+    if (this.gesture?.id != null) captured.add(this.gesture.id);
+    this.gesture = null;
+    this.touches.clear();
+    this.canvas.classList.remove('dragging');
+    this.pointer = { x: 0, y: 0 };
+    this.velocity.set(0, 0, 0);
+    for (const id of captured) if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+  }
   takeOver(){if(this.flight||this.cruise)this.velocity.set(0,0,0);this.flight=null;this.cruise=null;this.onManual?.();}
   flyTo(target){
     if(this.reducedMotion){this.base.fromArray(target);this.velocity.set(0,0,0);this.flight=null;return;}

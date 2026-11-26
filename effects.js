@@ -1,6 +1,7 @@
 const limit = (n, low = 0, high = 1) => Math.min(high, Math.max(low, n));
 const blend = (from, to, amount) => from + (to - from) * amount;
 const smooth = t => { const x = limit(t); return x * x * (3 - 2 * x); };
+const touchCanvas = matchMedia('(pointer: coarse)').matches;
 
 function seeded(seed) {
   return () => {
@@ -10,9 +11,10 @@ function seeded(seed) {
 }
 
 function resizeCanvas(canvas, ctx, width, height) {
-  const dpr = Math.min(devicePixelRatio || 1, 1.65);
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
+  const dpr = Math.min(devicePixelRatio || 1, touchCanvas ? 1.25 : 1.65);
+  const pixelWidth = Math.round(width * dpr), pixelHeight = Math.round(height * dpr);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
@@ -21,6 +23,7 @@ function paintStars(canvas) {
   if (!ctx) return;
   const width = canvas.clientWidth, height = canvas.clientHeight;
   resizeCanvas(canvas, ctx, width, height);
+  ctx.clearRect(0, 0, width, height);
   const random = seeded(1482);
   const count = width < 660 ? 79 : 157;
   for (let i = 0; i < count; i++) {
@@ -207,6 +210,7 @@ class CakeShow {
       if (this.number.textContent !== digitLabel) this.number.textContent = digitLabel;
       const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % 1000) / digitTravelDuration);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) this.drawNumber(fraction);
+      if (this.ctx && fraction === 1 && this.displayed > 1 && !this.digits.has(this.displayed - 1)) this.digit(this.displayed - 1);
       if (elapsed >= countdownDuration) this.reveal(now);
     }
     if (this.mode !== 'countdown') {
@@ -389,13 +393,17 @@ class CakeShow {
       ctx.beginPath();
       ellipse(r, bottom);
       ctx.stroke();
-      for (let line = 0; line < 11; line++) {
-        const a = phase * .145 + line * Math.PI * 2 / 11;
-        const px = Math.cos(a) * r, offset = Math.sin(a) * r * .267;
+      for (const near of [false, true]) {
         ctx.beginPath();
-        ctx.moveTo(px, top + offset);
-        ctx.lineTo(px, bottom + offset);
-        ctx.strokeStyle = offset > 0 ? '#e1aaff39' : '#e1aaff12';
+        for (let line = 0; line < 11; line++) {
+          const a = phase * .145 + line * Math.PI * 2 / 11;
+          const offset = Math.sin(a) * r * .267;
+          if ((offset > 0) !== near) continue;
+          const px = Math.cos(a) * r;
+          ctx.moveTo(px, top + offset);
+          ctx.lineTo(px, bottom + offset);
+        }
+        ctx.strokeStyle = near ? '#e1aaff39' : '#e1aaff12';
         ctx.stroke();
       }
     }
@@ -525,7 +533,11 @@ class NightCity {
     this.allLit = false;
     this.progress = 0;
     this.buildings = [];
-    this.resize();
+    this.frame = 0;
+    this.layers = Array.from({ length: 3 }, () => document.createElement('canvas'));
+    this.moon = document.createElement('canvas');
+    this.skyStars = document.createElement('canvas');
+    this.render = this.render.bind(this);
   }
 
   resize() {
@@ -551,8 +563,9 @@ class NightCity {
     if (this.ctx) {
       resizeCanvas(this.canvas, this.ctx, this.width, this.height);
       this.rowHeight = Math.ceil(this.height * .30 + 30);
-      this.layers = this.rows.map(() => document.createElement('canvas'));
+      this.paintSky();
       this.layers.forEach((_, index) => this.paintRow(index));
+      this.foregroundDirty = false;
     }
     this.draw(this.progress);
   }
@@ -562,47 +575,67 @@ class NightCity {
     const layer = this.layers[index];
     const ctx = layer.getContext('2d');
     resizeCanvas(layer, ctx, this.width, this.rowHeight);
+    ctx.clearRect(0, 0, this.width, this.rowHeight);
     for (const building of this.rows[index]) this.drawBuilding(ctx, building, this.rowHeight - 3, index);
   }
 
   base(layer) { return this.height * (1 + this.progress * .11 - (2 - layer) * .073); }
 
-  draw(progress) {
-    this.progress = progress;
-    const ctx = this.ctx;
-    if (!ctx || !this.width || !this.height) return;
+  paintSky() {
     const w = this.width, h = this.height;
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, '#0c1028');
-    sky.addColorStop(.53, '#1c1c43');
-    sky.addColorStop(.85, '#483157');
-    sky.addColorStop(1, '#86566d');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, h);
-
-    const moonX = w * .77, moonY = h * (.37 + progress * .29);
+    if (!w || !h) return;
     const moonR = Math.min(w * .072, h * .1, 68);
-    const light = ctx.createRadialGradient(moonX, moonY, moonR * .4, moonX, moonY, moonR * 3.6);
+    this.moonSize = Math.ceil(moonR * 8);
+    const center = this.moonSize / 2;
+    const ctx = this.moon.getContext('2d');
+    resizeCanvas(this.moon, ctx, this.moonSize, this.moonSize);
+    ctx.clearRect(0, 0, this.moonSize, this.moonSize);
+    const light = ctx.createRadialGradient(center, center, moonR * .4, center, center, moonR * 3.6);
     light.addColorStop(0, '#ffcaa28c');
     light.addColorStop(.3, '#e9a7b450');
     light.addColorStop(1, '#e9a7b400');
     ctx.fillStyle = light;
-    ctx.fillRect(moonX - moonR * 4, moonY - moonR * 4, moonR * 8, moonR * 8);
-    const moon = ctx.createLinearGradient(moonX, moonY - moonR, moonX, moonY + moonR);
+    ctx.fillRect(0, 0, this.moonSize, this.moonSize);
+    const moon = ctx.createLinearGradient(center, center - moonR, center, center + moonR);
     moon.addColorStop(0, '#ffecc3');
     moon.addColorStop(1, '#e8af9e');
     ctx.fillStyle = moon;
     ctx.beginPath();
-    ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+    ctx.arc(center, center, moonR, 0, Math.PI * 2);
     ctx.fill();
 
+    this.starsHeight = Math.ceil(h * .72 + 2);
+    const stars = this.skyStars.getContext('2d');
+    resizeCanvas(this.skyStars, stars, w, this.starsHeight);
+    stars.clearRect(0, 0, w, this.starsHeight);
+    stars.fillStyle = '#ffe1b8';
     const random = seeded(34);
     for (let i = 0; i < 58; i++) {
-      ctx.globalAlpha = .23 + random() * .47;
-      ctx.fillStyle = '#ffe1b8';
-      ctx.fillRect(random() * w, random() * h * .72 + progress * 24, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1);
+      stars.globalAlpha = .23 + random() * .47;
+      const size = i % 7 === 0 ? 2 : 1;
+      stars.fillRect(random() * w, random() * h * .72, size, size);
     }
-    ctx.globalAlpha = 1;
+    stars.globalAlpha = 1;
+  }
+
+  draw(progress) {
+    this.progress = progress;
+    if (this.ctx && !this.frame) this.frame = requestAnimationFrame(this.render);
+  }
+
+  render() {
+    this.frame = 0;
+    const ctx = this.ctx, w = this.width, h = this.height;
+    if (!w || !h) return;
+    if (this.foregroundDirty) {
+      this.paintRow(2);
+      this.foregroundDirty = false;
+    }
+    ctx.clearRect(0, 0, w, h);
+    const moonX = w * .77 - this.moonSize / 2;
+    const moonY = h * (.37 + this.progress * .29) - this.moonSize / 2;
+    ctx.drawImage(this.moon, moonX, moonY, this.moonSize, this.moonSize);
+    ctx.drawImage(this.skyStars, 0, this.progress * 24, w, this.starsHeight);
     this.layers.forEach((layer, index) => ctx.drawImage(layer, 0, this.base(index) - this.rowHeight + 3, w, this.rowHeight));
   }
 
@@ -661,7 +694,7 @@ class NightCity {
     const match = this.buildings.find(item => x >= item.x && x <= item.x + item.width && y >= bottom - item.height - 12 && y <= bottom);
     if (!match || this.lit.has(match.key)) return false;
     this.lit.add(match.key);
-    this.paintRow(2);
+    this.foregroundDirty = true;
     this.draw(this.progress);
     return true;
   }
@@ -669,7 +702,7 @@ class NightCity {
   lightAll() {
     this.allLit = true;
     this.buildings.forEach(item => this.lit.add(item.key));
-    this.paintRow(2);
+    this.foregroundDirty = true;
     this.draw(this.progress);
   }
 }
@@ -709,7 +742,6 @@ class FireworkShow {
     this.busy = false;
     this.frame = 0;
     this.run = this.run.bind(this);
-    this.resize();
   }
 
   resize() {
@@ -721,6 +753,7 @@ class FireworkShow {
   launch() {
     if (this.busy) return;
     if (!this.ctx) { this.onFinish(); return; }
+    this.resize();
     this.started = performance.now();
     const random = seeded(Math.floor(this.started));
     const density = this.width < 660 ? .56 : 1;
@@ -740,7 +773,6 @@ class FireworkShow {
         return {
           x: across * cosine - down * sine,
           y: across * sine + down * cosine,
-          color: colors[index % colors.length],
           brightness: .66 + random() * .34,
           twinkle: index % 4 === 0 ? 14 + random() * 14 : 0
         };
@@ -748,7 +780,8 @@ class FireworkShow {
       const crackles = style === 'crackle' ? rays.filter((_, index) => index % (density < 1 ? 6 : 9) === 0).map(ray => ({
         ray, at: .32 + random() * .25, phase: random() * Math.PI * 2
       })) : [];
-      return { delay, x, y, colors, profile, rays, crackles, rise: 480 + random() * 165, drift: (random() - .5) * .125, size: .78 + random() * .33 };
+      const rayGroups = colors.map((_, color) => rays.filter((_, index) => index % colors.length === color));
+      return { delay, x, y, colors, profile, rayGroups, crackles, rise: 480 + random() * 165, drift: (random() - .5) * .125, size: .78 + random() * .33 };
     });
     this.duration = Math.max(...this.bursts.map(burst => burst.delay + burst.rise + burst.profile.life)) + 90;
     this.busy = true;
@@ -782,7 +815,7 @@ class FireworkShow {
 
   drawBurst(burst, age, x, y) {
     const ctx = this.ctx;
-    const { profile, rays, colors, crackles } = burst;
+    const { profile, rayGroups, colors, crackles } = burst;
     const radius = Math.min(this.width * .198, this.height * .255, 216, x * 1.08, (this.width - x) * 1.08, y * 1.25) * burst.size;
     const past = Math.max(0, age - profile.tail);
     const distance = radius * (1 - (1 - age) ** 2.28);
@@ -804,19 +837,24 @@ class FireworkShow {
     }
 
     ctx.lineWidth = compact ? 1.05 : 1.35;
-    for (const ray of rays) {
-      const px = x + ray.x * distance, py = y + ray.y * distance + fall;
-      const twinkle = ray.twinkle ? .79 + .21 * Math.cos(age * ray.twinkle * Math.PI) : 1;
-      ctx.globalAlpha = opacity * ray.brightness * twinkle;
-      ctx.strokeStyle = ray.color;
+    for (const [index, rays] of rayGroups.entries()) {
+      ctx.globalAlpha = opacity * .78;
+      ctx.strokeStyle = colors[index];
       ctx.beginPath();
-      ctx.moveTo(x + ray.x * previous, y + ray.y * previous + oldFall);
-      ctx.lineTo(px, py);
+      for (const ray of rays) {
+        ctx.moveTo(x + ray.x * previous, y + ray.y * previous + oldFall);
+        ctx.lineTo(x + ray.x * distance, y + ray.y * distance + fall);
+      }
       ctx.stroke();
       if (age < .77) {
-        ctx.fillStyle = ray.color;
-        const dot = ray.twinkle && twinkle > .92 ? 2.2 : 1.55;
-        ctx.fillRect(px - dot * .5, py - dot * .5, dot, dot);
+        ctx.fillStyle = colors[index];
+        for (const ray of rays) {
+          const px = x + ray.x * distance, py = y + ray.y * distance + fall;
+          const twinkle = ray.twinkle ? .79 + .21 * Math.cos(age * ray.twinkle * Math.PI) : 1;
+          ctx.globalAlpha = opacity * ray.brightness * twinkle;
+          const dot = ray.twinkle && twinkle > .92 ? 2.2 : 1.55;
+          ctx.fillRect(px - dot * .5, py - dot * .5, dot, dot);
+        }
       }
     }
 

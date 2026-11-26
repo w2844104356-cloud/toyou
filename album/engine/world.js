@@ -19,9 +19,12 @@ gl_FragColor=vec4(c,alpha);
 }`;
 
 export class SpatialWorld {
-  constructor(host,onPick){
-    this.host=host;this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'default'});
-    this.renderer.setPixelRatio(Math.min(Math.max(devicePixelRatio,1.5),2));this.renderer.setClearColor(0xf5f4ef,0);this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+  constructor(host,onPick,{touchScreen=false}={}){
+    this.host=host;this.auditVisibility=!touchScreen;
+    this.renderer=new THREE.WebGLRenderer({antialias:!touchScreen,alpha:true,powerPreference:'default'});
+    const dpr = devicePixelRatio || 1;
+    this.renderer.setPixelRatio(touchScreen ? Math.min(dpr,1.25) : clamp(dpr,1.5,2));
+    this.renderer.setClearColor(0xf5f4ef,0);this.renderer.outputColorSpace=THREE.SRGBColorSpace;
     this.canvas=this.renderer.domElement;this.canvas.className='space-canvas';this.canvas.setAttribute('aria-label','照片空间，鼠标拖动平移，滚轮前进后退，点击照片查看');host.replaceChildren(this.canvas);
     this.camera=new THREE.PerspectiveCamera(48,1,40,6100);this.camera.position.set(0,0,1650);
     this.scene=new THREE.Scene();this.geometry=new THREE.PlaneGeometry(1,1);this.cache=new TextureCache(S.textureLimit,Math.min(8,this.renderer.capabilities.getMaxAnisotropy()),texture=>this.renderer.initTexture(texture));
@@ -30,7 +33,12 @@ export class SpatialWorld {
     this.outgoing=[];this.focusId=null;this.onPick=onPick;this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.resize();
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.contextLost=true;host.dispatchEvent(new CustomEvent('engineerror',{detail:'显卡上下文已丢失，请刷新页面重新导入照片。'}));});
   }
-  resize(){const w=this.host.clientWidth,h=this.host.clientHeight;if(!w||!h)return;this.camera.aspect=w/h;this.camera.updateProjectionMatrix();this.renderer.setSize(w,h);this.lastCell='';}
+  resize(){
+    const w=this.host.clientWidth,h=this.host.clientHeight;
+    if(!w||!h||(w===this.width&&h===this.height))return;
+    this.width=w;this.height=h;this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w,h,false);this.lastCell='';
+  }
   setPhotos(photos,bindings=[]){this.clearItems();this.cache.clear();this.layoutCache.clear();this.slotBindings=new Map(bindings);this.bindingRevision=0;this.catalogUpdates=0;this.photos=photos;if(!photos.length)this.renderer.render(this.scene,this.camera);this.lastCell='';this.lastStream=0;this.transition=0;if(this.mode==='orbit')this.streamOrbit(0);else if(this.mode==='timeline')this.photos.forEach((p,i)=>{const slot=this.photoSlot(i);this.makeItem(slot,slot.key);});}
   syncPhotos(incoming){
     const old=new Map(this.photos.map(p=>[p.id,p]));
@@ -257,11 +265,12 @@ export class SpatialWorld {
     const accepted=this.selection.select(candidates),visibleKeys=new Set(accepted.map(i=>i.key));this.visible=[];
     for(const item of accepted)if(item.interior&&!oldKeys.has(item.key)&&this.previousCandidates.has(item.key))this.interiorAdmissions++;
     this.previousCandidates=new Set(candidates.map(i=>i.key));
+    const opacityStep = dampFactor(9,dt);
     for(const [key,item] of this.items){
       const texture=this.cache.get(item.photo.id);if(item.opacity>.15&&!texture)this.textureDropouts++;let opacity=0;
       if(visibleKeys.has(key)&&texture){const far=1-clamp((item.depth-S.fadeStart)/(S.far-S.fadeStart),0,1),near=clamp((item.depth-70)/S.nearFade,0,1);opacity=far*far*near;
       }
-      item.opacity=texture?item.opacity+(opacity-item.opacity)*dampFactor(9,dt):0;
+      item.opacity=texture?item.opacity+(opacity-item.opacity)*opacityStep:0;
       const material=item.mesh.material;material.uniforms.unavailable.value=item.photo.missing||item.photo.readError?1:0;material.uniforms.alpha.value=item.opacity;material.uniforms.picture.value=texture||null;
       item.mesh.visible=!!texture&&item.opacity>.012;
       if(item.mesh.visible&&visibleKeys.has(key))this.visible.push(item);
@@ -277,6 +286,7 @@ export class SpatialWorld {
       if(item.opacity<=.005){this.scene.remove(item.mesh);item.mesh.material.dispose();return false;}return true;
     });
     this.renderer.render(this.scene,this.camera);
+    if(!this.auditVisibility)return;
     // Audit the actual draw lifecycle, independent of wanted/inView flags. The old
     // counter could never see an item removed from those very sets by mistake.
     for(const [key,prior] of this.lastDrawn){

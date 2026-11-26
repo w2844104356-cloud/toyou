@@ -1,17 +1,7 @@
-import { SpatialWorld } from './engine/world.js?v=20261023-depth1';
-import { MouseCamera } from './engine/mouse.js?v=20261023-depth1';
+import { SpatialWorld } from './engine/world.js?v=20261126-mobile';
+import { MouseCamera } from './engine/mouse.js?v=20261126-mobile';
 import { MemoryTour } from './engine/flow.js?v=20261023-depth1';
 import { makeBirthdayCards, usePaper } from './card-paper.js';
-
-// Touch supplies the same coordinates to the original drag and inertia controller.
-function touchPosition(event) {
-  return { pointerType: 'mouse', button: 0, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY };
-}
-
-class CardCamera extends MouseCamera {
-  down(event) { super.down(event.pointerType === 'touch' && event.isPrimary ? touchPosition(event) : event); }
-  move(event) { super.move(event.pointerType === 'touch' && event.isPrimary && this.gesture ? touchPosition(event) : event); }
-}
 
 export function openAlbum(section, greetings) {
   const byId = id => document.getElementById(id);
@@ -26,6 +16,8 @@ export function openAlbum(section, greetings) {
   const indexDialog = byId('album-card-index');
   const indexButton = byId('album-index');
   const modeViews = new Map();
+  const touchScreen = matchMedia('(pointer: coarse)').matches;
+  const gestureHint = touchScreen ? '单指拖动 · 双指缩放 · 轻点贺卡' : '上下左右拖动 · 滚轮调远近 · 点卡片阅读';
   let world, controls, tour, reading = 0, frame = 0, last = 0, lastLabel = 0, visible = false;
 
   function readCard(index) {
@@ -91,12 +83,12 @@ export function openAlbum(section, greetings) {
   }
 
   try {
-    world = new SpatialWorld(stage, openCard);
-    controls = new CardCamera(world.canvas, world.camera, (x, y) => world.pick(x, y));
+    world = new SpatialWorld(stage, openCard, { touchScreen });
+    controls = new MouseCamera(world.canvas, world.camera, (x, y) => world.pick(x, y));
     world.viewBase = controls.base;
     tour = new MemoryTour(world, controls);
     controls.onManual = () => { tour.interrupt(); world.focusId = null; world.releaseTransition(); };
-    world.canvas.setAttribute('aria-label', '三维贺卡，拖动探索，滚轮调整远近，轻点打开');
+    world.canvas.setAttribute('aria-label', `三维贺卡，${gestureHint}`);
     stage.addEventListener('engineerror', fallback, { once: true });
     // Let the page scroll into the album before the original wheel-to-dolly control takes over.
     stage.addEventListener('wheel', event => {
@@ -115,6 +107,7 @@ export function openAlbum(section, greetings) {
     modeViews.set(world.mode, controls.base.toArray());
     tour.reset();
     world.setMode(mode, modeViews.get(mode));
+    world.canvas.setAttribute('aria-label', `三维贺卡，${gestureHint}`);
     controls.mode = mode;
     const destination = modeViews.get(mode) || (mode === 'scatter' ? [0, 0, 1650] : mode === 'orbit' ? [0, 0, 2200] : null);
     if (destination) {
@@ -147,6 +140,10 @@ export function openAlbum(section, greetings) {
   const scatterOptions = byId('album-scatter-options');
   const cruiseOptions = byId('album-cruise-options');
 
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+
   function updateControls() {
     const state = tour.state();
     const mode = world.mode;
@@ -154,17 +151,17 @@ export function openAlbum(section, greetings) {
     const action = orbit ? '旋转播放' : scatter ? '随风漫游' : '贺卡放映';
     const heading = orbit ? '层层上升，环绕星海' : scatter ? '穿过贺卡的远近' : '按顺序读过每一张贺卡';
     section.dataset.layout = mode;
-    play.textContent = state.playing ? '暂停漫游' : action;
+    setText(play, state.playing ? '暂停漫游' : action);
     play.setAttribute('aria-pressed', String(state.playing));
-    caption.textContent = state.focused ? state.title : heading;
-    position.textContent = state.focused ? `${state.index + 1} / ${state.total}${orbit ? ' · ∞' : ''}` : `${state.total} 张${orbit ? ' · ∞' : ''}`;
+    setText(caption, state.focused ? state.title : heading);
+    setText(position, state.focused ? `${state.index + 1} / ${state.total}${orbit ? ' · ∞' : ''}` : `${state.total} 张${orbit ? ' · ∞' : ''}`);
     steps.hidden = scatter;
     orbitOptions.hidden = !orbit;
     scatterOptions.hidden = !scatter;
     cruiseOptions.hidden = mode === 'timeline';
     speed.hidden = orbit;
-    speed.textContent = `节奏 · ${speedLabels[speeds.indexOf(tour.speed)]}`;
-    direction.textContent = `${scatter ? '横向' : '旋转与升降'} · ${tour.direction === 1 ? '正向' : '反向'}`;
+    setText(speed, `节奏 · ${speedLabels[speeds.indexOf(tour.speed)]}`);
+    setText(direction, `${scatter ? '横向' : '旋转与升降'} · ${tour.direction === 1 ? '正向' : '反向'}`);
     track.hidden = mode !== 'timeline';
     track.firstElementChild.style.transform = `scaleX(${state.progress})`;
     previous.disabled = mode === 'timeline' && state.focused && state.index === 0;
@@ -214,7 +211,7 @@ export function openAlbum(section, greetings) {
     if (!frame && world && visible && !document.hidden && !controls.paused) frame = requestAnimationFrame(animate);
   }
 
-  byId('album-gesture').textContent = matchMedia('(pointer: coarse)').matches ? '上下左右拖动 · 点卡片阅读 · + / − 调远近' : '上下左右拖动 · 滚轮调远近 · 点卡片阅读';
+  byId('album-gesture').textContent = gestureHint;
   status.hidden = true;
   dock.hidden = tourPanel.hidden = false;
   updateControls();
@@ -228,6 +225,7 @@ export function openAlbum(section, greetings) {
   return {
     setVisible(value) {
       if (!world) return;
+      if (visible && !value) controls.cancel();
       visible = value;
       if (visible) wake();
       else {

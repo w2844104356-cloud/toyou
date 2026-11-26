@@ -100,7 +100,8 @@ fireworksButton.addEventListener('click', () => {
 });
 
 const night = byId('night');
-let scrollFrame = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
+let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
+let cityNeedsResize = true;
 let album, albumOpening, albumVisible;
 
 function updateAlbum(visible) {
@@ -113,7 +114,7 @@ function updateAlbum(visible) {
   const status = byId('album-status');
   status.textContent = '正在打开贺卡空间…';
   status.hidden = false;
-  albumOpening = import('./album/card-space.js?v=4')
+  albumOpening = import('./album/card-space.js?v=5')
     .then(({ openAlbum }) => {
       album = openAlbum(byId('wishes'), birthdayText.cards);
       album.setVisible(albumVisible);
@@ -147,6 +148,10 @@ function updateScenes() {
   partyRoom.setVisible(isVisible(3));
 
   if (isVisible(4) || isVisible(5)) {
+    if (cityNeedsResize) {
+      city.resize();
+      cityNeedsResize = false;
+    }
     const height = night.getBoundingClientRect().height - screen;
     const next = smooth(-positions[4].top / Math.max(1, height));
     if (Math.abs(cityProgress - next) > .001) { cityProgress = next; city.draw(next); }
@@ -161,12 +166,16 @@ function onScroll() {
 function onResize() {
   paintStars(starCanvas);
   cake.resize();
-  city.resize();
-  fireworks.resize();
+  cityNeedsResize = true;
+  if (fireworks.busy) fireworks.resize();
   onScroll();
 }
 
-window.addEventListener('resize', onResize, { passive: true });
+window.addEventListener('resize', () => {
+  // Mobile browser chrome can emit a resize for every frame of a scroll.
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(onResize, 100);
+}, { passive: true });
 window.addEventListener('scroll', onScroll, { passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;

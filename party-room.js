@@ -11,6 +11,7 @@ function createPartyRoom(section) {
   const balloons = [...stage.querySelectorAll('[data-party-prop="star"], [data-party-prop="round"]')];
   const starGame = createPartyStars(section, stage, message => { feedback.textContent = message; });
   const colors = ['#ffe0a0', '#f9aaba', '#c6b5ff', '#9fe4d9', '#fff1dc'];
+  const fleckDensity = matchMedia('(pointer: coarse)').matches ? .72 : 1;
   const bursts = new Map();
   const balloonVisits = new Set();
   let meteorFlight;
@@ -31,7 +32,8 @@ function createPartyRoom(section) {
     burst.style.top = `${prop.top - bounds.top + prop.height * .29}px`;
     const distance = Math.min(bounds.width * (wide ? .3 : .18), wide ? 175 : 102);
 
-    for (let index = 0; index < count; index++) {
+    const fleckCount = Math.round(count * fleckDensity);
+    for (let index = 0; index < fleckCount; index++) {
       const fleck = document.createElement('i');
       const angle = (Math.random() - .5) * (wide ? 2.65 : 2.14);
       const radius = distance * (.4 + Math.random() * .6);
