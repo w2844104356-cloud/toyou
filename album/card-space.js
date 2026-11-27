@@ -176,7 +176,10 @@ export function openAlbum(section, greetings) {
   }
 
   more.onclick = () => { options.hidden = !options.hidden; more.setAttribute('aria-expanded', String(!options.hidden)); more.textContent = options.hidden ? '更多' : '收起'; };
-  play.onclick = () => { tour.toggle(); updateControls(); };
+  play.onclick = () => {
+    tour.toggle();
+    updateControls();
+  };
   previous.onclick = () => { tour.step(-1); updateControls(); };
   next.onclick = () => { tour.step(1); updateControls(); };
   for (const button of worldButtons) button.onclick = () => setLayout(button.dataset.layout);

@@ -1,24 +1,31 @@
 const byId = id => document.getElementById(id);
 const scenes = [...document.querySelectorAll('main section.scene')];
 const navLinks = [...document.querySelectorAll('.scene-nav a')];
-const cake = new CakeShow(byId('cake-canvas'), byId('cake-stage'));
+const hero = byId('birthday');
+const cakeStage = byId('cake-stage');
+const cake = new CakeShow(byId('cake-canvas'), cakeStage);
 const city = new NightCity(byId('city'));
 const starCanvas = byId('stars');
 const intro = byId('intro');
 const introControls = [byId('main'), document.querySelector('.masthead'), document.querySelector('.scene-nav')];
+const wishButton = byId('make-wish');
+const candleButton = byId('candle-wish');
+const wishStatus = byId('wish-status');
+const candleHint = byId('candle-hint');
+hero.classList.toggle('hero-no-canvas', !cake.ctx);
 
 byId('recipient').textContent = birthdayText.name ? `${birthdayText.name}，` : '';
 byId('greeting').textContent = birthdayText.greeting;
-byId('signature').textContent = birthdayText.signature;
 
 function endIntro() {
   document.body.classList.remove('intro-active');
   introControls.forEach(item => { item.inert = false; });
-  if (intro.contains(document.activeElement)) byId('make-wish').focus({ preventScroll: true });
+  if (intro.contains(document.activeElement)) byId('birthday-title').focus({ preventScroll: true });
   intro.hidden = true;
 }
 
 function playIntro() {
+  setWishState('ready');
   intro.hidden = false;
   intro.classList.remove('is-opening');
   intro.classList.toggle('no-canvas', !cake.ctx);
@@ -35,15 +42,57 @@ byId('replay').addEventListener('click', () => {
   playIntro();
 });
 
-byId('make-wish').addEventListener('click', event => {
-  const button = event.currentTarget;
-  const label = button.lastElementChild;
-  if (!cake.wish(() => {
-    label.textContent = '愿望已送出';
-    byId('wish-status').textContent = birthdayText.wish;
-  })) return;
-  button.setAttribute('aria-disabled', 'true');
-  label.textContent = '正在许愿…';
+const wishCopy = {
+  ready: ['许个愿', '蜡烛为你亮着。', '轻点烛火许愿', '轻点烛火，许个愿'],
+  sending: ['正在送出…', '风正吹向烛火。', '愿望正在启程', '愿望正在送出'],
+  sent: ['再点亮蜡烛', birthdayText.wish, '轻点重新点亮', '重新点亮蜡烛'],
+  relighting: ['正在点亮…', '星光正在聚拢。', '正在点亮蜡烛', '正在点亮蜡烛']
+};
+
+function setWishState(state) {
+  const [label, status, hint, candleLabel] = wishCopy[state];
+  hero.dataset.wish = state;
+  wishButton.lastElementChild.textContent = label;
+  wishStatus.textContent = status;
+  candleHint.textContent = hint;
+  candleButton.setAttribute('aria-label', candleLabel);
+  const busy = state === 'sending' || state === 'relighting';
+  for (const button of [wishButton, candleButton]) button.setAttribute('aria-disabled', String(busy));
+}
+
+function useCandle() {
+  if (hero.dataset.wish === 'ready' && cake.wish(() => setWishState('sent'))) setWishState('sending');
+  else if (hero.dataset.wish === 'sent' && cake.relight(() => setWishState('ready'))) setWishState('relighting');
+}
+
+wishButton.addEventListener('click', useCandle);
+candleButton.addEventListener('click', useCandle);
+let cakeDrag;
+cakeStage.addEventListener('pointerdown', event => {
+  if (!cake.ctx || !event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
+  cakeDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, rotating: false };
+});
+cakeStage.addEventListener('pointermove', event => {
+  if (cakeDrag?.id !== event.pointerId) return;
+  if (!cakeDrag.rotating) {
+    const dx = Math.abs(event.clientX - cakeDrag.x), dy = Math.abs(event.clientY - cakeDrag.y);
+    if (dy > 9 && dy > dx) { cakeDrag = null; return; }
+    if (dx <= 7) return;
+    cakeDrag.rotating = true;
+    cakeStage.setPointerCapture(event.pointerId);
+    cakeStage.classList.add('is-dragging');
+  }
+  cake.rotateBy(event.clientX - cakeDrag.lastX);
+  cakeDrag.lastX = event.clientX;
+});
+function endCakeDrag(event) {
+  if (cakeDrag?.id !== event.pointerId) return;
+  cakeDrag = null;
+  cakeStage.classList.remove('is-dragging');
+}
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) cakeStage.addEventListener(event, endCakeDrag);
+cakeStage.addEventListener('pointerleave', event => {
+  if (!cakeDrag?.rotating) endCakeDrag(event);
 });
 
 
@@ -55,7 +104,9 @@ const cityHit = byId('city-hit-area');
 let lightGesture;
 function lightBuilding(x, y) {
   const canvasTop = city.canvas.getBoundingClientRect().top;
-  if (city.lightAt(x, y - canvasTop)) byId('light-status').textContent = `已点亮 ${city.lit.size} 栋小楼`;
+  if (city.lightAt(x, y - canvasTop)) {
+    byId('light-status').textContent = `已点亮 ${city.lit.size} 栋小楼`;
+  }
 }
 
 cityHit.addEventListener('pointerdown', event => {
@@ -83,19 +134,29 @@ byId('light-all').addEventListener('click', () => {
 });
 
 const fireworksButton = byId('launch-fireworks');
+const finaleScene = byId('fireworks');
+const finaleLetters = byId('finale-letters');
+const finaleAnnouncement = byId('finale-announcement');
 const finalMessage = byId('final-message');
-const signature = byId('signature');
-const fireworks = new FireworkShow(byId('firework-canvas'), () => {
+const fireworks = new FireworkShow(byId('firework-canvas'), completed => {
   fireworksButton.disabled = false;
-  fireworksButton.lastElementChild.textContent = '再放一次';
+  fireworksButton.lastElementChild.textContent = completed ? '再放一次' : '放烟花';
+  if (!completed) return;
   finalMessage.textContent = birthdayText.finale;
-  signature.hidden = !birthdayText.signature;
+  finaleLetters.hidden = false;
+  finaleScene.classList.add('has-finale-letters');
+  finaleAnnouncement.textContent = birthdayText.finale;
 });
 fireworksButton.addEventListener('click', () => {
   if (fireworks.busy) return;
   fireworksButton.disabled = true;
   fireworksButton.lastElementChild.textContent = '烟花在升空';
-  signature.hidden = true;
+  finaleLetters.hidden = true;
+  finaleScene.classList.remove('has-finale-letters');
+  finaleAnnouncement.textContent = '';
+  if (finaleScene.getBoundingClientRect().top > 2) {
+    finaleScene.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   fireworks.launch();
 });
 
@@ -114,7 +175,7 @@ function updateAlbum(visible) {
   const status = byId('album-status');
   status.textContent = '正在打开贺卡空间…';
   status.hidden = false;
-  albumOpening = import('./album/card-space.js?v=5')
+  albumOpening = import('./album/card-space.js?v=7')
     .then(({ openAlbum }) => {
       album = openAlbum(byId('wishes'), birthdayText.cards);
       album.setVisible(albumVisible);
@@ -137,6 +198,7 @@ function updateScenes() {
     navLinks[current]?.setAttribute('aria-current', 'location');
     activeScene = current;
   }
+  night.classList.toggle('is-finale', current === 5);
 
   const isVisible = index => positions[index].bottom > 0 && positions[index].top < screen;
   const heroWasVisible = cake.visible;
@@ -156,7 +218,7 @@ function updateScenes() {
     const next = smooth(-positions[4].top / Math.max(1, height));
     if (Math.abs(cityProgress - next) > .001) { cityProgress = next; city.draw(next); }
   }
-  if (!isVisible(5)) fireworks.finish();
+  if (!isVisible(5)) fireworks.finish(false);
 }
 
 function onScroll() {

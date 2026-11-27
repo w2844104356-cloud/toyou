@@ -37,47 +37,61 @@ function paintStars(canvas) {
 }
 
 const cakeTiers = [
-  { r: 126, top: 43, bottom: 101 },
-  { r: 94, top: -24, bottom: 42 },
-  { r: 65, top: -78, bottom: -25 }
+  { r: 137, top: 39, bottom: 103, scallops: 13 },
+  { r: 102, top: -25, bottom: 38, scallops: 11 },
+  { r: 69, top: -79, bottom: -26, scallops: 9 }
 ];
-const cakeColors = ['#8056be', '#a17ce8', '#c7a1ff', '#f2c2ff', '#ffe4bd', '#fff1d9'];
+const cakeColors = ['#61a5a1', '#94c9bf', '#e4a66f', '#ffc78a', '#ffe4ad', '#fff5d7'];
+const cakeTilt = .251;
 const countdownDuration = 5000;
-const digitTravelDuration = 510;
-const cakeTravelDuration = 1550;
-const candleOutAt = 940;
-const wishMeteorAt = 1190;
-const wishDuration = wishMeteorAt + 830;
+const digitTravelDuration = 640;
+const cakeTravelDuration = 1810;
+const candleOutAt = 1070;
+const wishMeteorAt = 1040;
+const wishFlightDuration = 1180;
+const wishDuration = wishMeteorAt + wishFlightDuration;
+const relightDuration = 690;
+const cakeScale = (width, height) => Math.min(width / 365, height / 340);
 
-function cakePoints(count) {
+function icingDepth(angle, scallops) {
+  return 7 + 16 * (.5 + .5 * Math.cos(angle * scallops)) ** 2.2;
+}
+
+function cakePoints() {
   const random = seeded(4513);
   const points = [];
   const add = (angle, radius, y, color, size = 1) => points.push({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, y, color, size });
-  for (const [index, tier] of cakeTiers.entries()) {
-    const { r, top, bottom } = tier;
-    for (let line = 0; line < 4; line++) {
-      for (let i = 0; i < 61; i++) {
-        const angle = (i / 61 + line * .005) * Math.PI * 2;
-        const y = blend(top, bottom, line / 3) + (line === 1 ? 6 * Math.cos(10 * angle) : 0);
-        add(angle, r + (line === 1 ? 2 : 0), y, line === 1 ? 4 : line === 0 ? 3 : 1, line === 1 ? 1.65 : 1.12);
-      }
+  for (const [index, { r, top, bottom, scallops }] of cakeTiers.entries()) {
+    const rim = 124 - index * 14;
+    for (let i = 0; i < rim; i++) {
+      const angle = i / rim * Math.PI * 2;
+      add(angle, r + .5, top, i % 6 === 0 ? 5 : 3, i % 6 === 0 ? 1.65 : .83);
+      add(angle, r + 1, top + icingDepth(angle, scallops), i % 4 ? 2 : 4, .7 + random() * .74);
+      add(angle, r - .3, bottom - 4, i % 5 ? 1 : 4, .66 + random() * .57);
+      if (i % 2 === 0) add(angle, r + .5, bottom - 10, 2, .78);
     }
-    const density = index === 0 ? 180 : 128;
+    const density = 235 - index * 25;
     for (let i = 0; i < density; i++) {
-      add(random() * Math.PI * 2, r - random() * 6, blend(top, bottom, random()), random() > .65 ? 3 : 1, .55 + random() * .85);
+      const angle = random() * Math.PI * 2;
+      add(angle, r - random() ** 2 * 12, blend(top + 3, bottom - 7, random()), random() > .65 ? 3 : 0, .39 + random() * 1.04);
     }
-    for (let i = 0; i < 42; i++) {
-      add(random() * Math.PI * 2, Math.sqrt(random()) * r, top, i % 3 === 0 ? 4 : 2, .6 + random() * 1.1);
+    for (let i = 0; i < 94; i++) {
+      add(random() * Math.PI * 2, Math.sqrt(random()) * (r - 6), top - random() * 2, i % 5 === 0 ? 5 : 2, .46 + random() * .99);
+    }
+    for (let i = 0; i < scallops; i++) {
+      const angle = (i + .5) * Math.PI * 2 / scallops;
+      add(angle, r - 4, top - 4, i % 3 === 0 ? 5 : 4, 2.1 + random());
+      add(angle, r - 6, top - 6, 3, 1.18);
     }
   }
-  for (let i = 0; i < 156; i++) {
-    add(i / 156 * Math.PI * 2, 145 + (i % 3) * 1.4, 107, i % 5 === 0 ? 4 : 2, .8 + random() * .85);
+  for (let i = 0; i < 244; i++) {
+    add(i / 244 * Math.PI * 2, 149 + i % 3 * 3.2, 112 + i % 3 * 3.2, i % 6 === 0 ? 5 : 2, .6 + random() * .86);
   }
-  while (points.length < count) {
-    const y = -143 + random() * 64;
-    add(random() * Math.PI * 2, 1.8 + random() * 3, y, y % 8 > -3 ? 5 : 3, 1.3);
+  for (let i = 0; i < 114; i++) {
+    const y = -145 + random() * 66;
+    add(random() * Math.PI * 2, 2 + random() * 3.8, y, i % 5 ? 4 : 5, .65 + random() * .85);
   }
-  return points.slice(0, count).sort((a, b) => a.y - b.y || a.x - b.x);
+  return points.sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
 class CakeShow {
@@ -86,7 +100,8 @@ class CakeShow {
     this.ctx = canvas.getContext('2d');
     this.stage = stage;
     this.number = document.querySelector('#intro-number');
-    this.points = cakePoints(1560);
+    this.progressBar = document.querySelector('#intro-progress');
+    this.points = cakePoints();
     this.count = this.points.length;
     this.colorPasses = cakeColors.map(() => []);
     this.particleX = new Float32Array(this.count);
@@ -97,13 +112,20 @@ class CakeShow {
       y: random() * 2 - 1,
       delay: random() * .25,
       changeColor: .37 + random() * .35,
-      color: index % 11 === 0 ? 4 : index % 4 === 0 ? 2 : 3
+      color: index % 13 === 0 ? 5 : index % 4 === 0 ? 1 : index % 3 === 0 ? 3 : 4
+    }));
+    this.dust = Array.from({ length: 108 }, (_, index) => ({
+      angle: random() * Math.PI * 2, radius: 148 + random() * 36,
+      height: (random() - .58) * 168, speed: .08 + random() * .16,
+      size: .45 + random() ** 2 * 2.5, color: index % 7 === 0 ? 5 : index % 4 === 0 ? 1 : 3
     }));
     this.digits = new Map();
     this.mode = 'cake';
     this.frame = 0;
     this.visible = true;
     this.wishStartedAt = null;
+    this.relitAt = null;
+    this.yaw = this.yawTarget = 0;
     this.nextFrame = this.nextFrame.bind(this);
     this.resize();
   }
@@ -112,6 +134,10 @@ class CakeShow {
     const oldWidth = this.width, oldHeight = this.height;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
+    const stageWidth = this.stage.clientWidth, stageHeight = this.stage.clientHeight;
+    if (stageWidth && stageHeight) {
+      this.stage.style.setProperty('--candle-hit-top', `${stageHeight * .533 - 163 * cakeScale(stageWidth, stageHeight)}px`);
+    }
     if (this.mode === 'morph' && oldWidth && oldHeight) {
       for (let i = 0; i < this.count; i++) {
         this.startX[i] *= this.width / oldWidth;
@@ -156,6 +182,8 @@ class CakeShow {
   }
 
   startIntro(onTravel, onReveal) {
+    this.resetWish();
+    this.yaw = this.yawTarget = 0;
     this.mode = 'countdown';
     this.onTravel = onTravel;
     this.onReveal = onReveal;
@@ -165,6 +193,7 @@ class CakeShow {
     this.stride = this.width < 680 ? 2 : 1;
     this.paintedNumber = false;
     this.number.textContent = '5';
+    this.progressBar.style.transform = 'scaleX(0)';
     this.drawNumber(0);
     this.wake();
   }
@@ -176,6 +205,7 @@ class CakeShow {
     this.startY = this.particleY.slice();
     this.mode = 'morph';
     this.opened = now;
+    this.progressBar.style.transform = 'scaleX(1)';
     this.onTravel();
     this.wake();
   }
@@ -185,9 +215,33 @@ class CakeShow {
     const now = performance.now();
     // The wish button arrives during the opening transition. Give the candle time to form first.
     this.wishStartedAt = this.mode === 'morph' ? Math.max(now, this.opened + cakeTravelDuration) : now;
-    setTimeout(onComplete, this.wishStartedAt - now + wishDuration);
+    this.wishTimer = setTimeout(() => {
+      this.wishTimer = null;
+      onComplete();
+    }, this.wishStartedAt - now + wishDuration);
     this.wake();
     return true;
+  }
+
+  relight(onComplete) {
+    if (this.wishTimer || this.wishStartedAt === null) return false;
+    this.wishStartedAt = null;
+    this.relitAt = performance.now();
+    this.wishTimer = setTimeout(() => {
+      this.wishTimer = null;
+      onComplete();
+    }, relightDuration);
+    this.wake();
+    return true;
+  }
+
+  resetWish() {
+    clearTimeout(this.wishTimer);
+    this.wishTimer = this.wishStartedAt = this.relitAt = null;
+  }
+
+  rotateBy(distance) {
+    this.yawTarget += distance * .012;
   }
 
   wake() {
@@ -205,9 +259,12 @@ class CakeShow {
 
     if (this.mode === 'countdown') {
       const elapsed = Math.max(0, now - this.started);
+      this.progressBar.style.transform = `scaleX(${limit(elapsed / countdownDuration)})`;
       this.displayed = Math.max(1, 5 - Math.floor(elapsed / 1000));
       const digitLabel = String(this.displayed);
-      if (this.number.textContent !== digitLabel) this.number.textContent = digitLabel;
+      if (this.number.textContent !== digitLabel) {
+        this.number.textContent = digitLabel;
+      }
       const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % 1000) / digitTravelDuration);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) this.drawNumber(fraction);
       if (this.ctx && fraction === 1 && this.displayed > 1 && !this.digits.has(this.displayed - 1)) this.digit(this.displayed - 1);
@@ -266,7 +323,7 @@ class CakeShow {
     this.paintDots();
   }
 
-  digitSize(index) { return (index % 11 === 0 ? 2.25 : 1.45) * (this.stride === 2 ? 1.17 : 1); }
+  digitSize(index) { return (index % 13 === 0 ? 2.38 : 1.32) * (this.stride === 2 ? 1.16 : 1); }
 
   drawCake(now, progress) {
     const ctx = this.ctx;
@@ -275,11 +332,12 @@ class CakeShow {
     const bounds = this.stage.getBoundingClientRect();
     if (bounds.bottom <= 0 || bounds.top >= this.height) return;
     const cx = bounds.left + bounds.width * .5;
-    const cy = bounds.top + bounds.height * .55;
-    const scale = Math.min(bounds.width / 342, bounds.height / 330);
+    const cy = bounds.top + bounds.height * .533;
+    const scale = cakeScale(bounds.width, bounds.height);
     const phase = now / 1000;
-    const glow = smooth((progress - .60) / .40);
-    const angle = phase * .145;
+    const glow = smooth((progress - .44) / .56);
+    this.yaw += (this.yawTarget - this.yaw) * .24;
+    const angle = phase * .185 + this.yaw;
     const bob = Math.sin(phase * 1.15) * 3 * scale;
     const yCenter = cy + bob;
     const inTransit = progress < 1;
@@ -288,7 +346,8 @@ class CakeShow {
       ctx.save();
       ctx.translate(cx, yCenter);
       ctx.scale(scale, scale);
-      this.drawWire(glow, phase);
+      this.drawOrbitDust(glow, phase);
+      this.drawCakeTiers(glow, angle);
       ctx.restore();
     }
 
@@ -300,9 +359,10 @@ class CakeShow {
     for (let i = 0; i < this.count; i += this.stride) {
       const p = this.points[i];
       const rx = p.x * cos + p.z * sin, rz = -p.x * sin + p.z * cos;
-      const goalX = cx + rx * scale, goalY = yCenter + (p.y + rz * .267) * scale;
-      let shade = rz < 0 && p.y > -77 ? Math.min(p.color, 2) : p.color;
-      let x = goalX, y = goalY, size = Math.max(1.05, p.size * Math.min(scale, 1.75));
+      const goalX = cx + rx * scale, goalY = yCenter + (p.y + rz * cakeTilt) * scale;
+      let shade = rz < -5 && p.y > -79 ? Math.min(p.color, 2) : p.color;
+      const flicker = i % 7 === 0 ? .77 + .23 * Math.sin(phase * (2.1 + i % 5 * .3) + p.x) : 1;
+      let x = goalX, y = goalY, size = Math.max(.68, p.size * Math.min(scale, 1.75) * flicker);
       if (inTransit) {
         const path = this.paths[i];
         const mix = smooth((progress - path.delay * .6) / (1 - path.delay * .6));
@@ -323,16 +383,18 @@ class CakeShow {
     this.paintDots();
     const wickY = yCenter - 148 * scale;
     const wishElapsed = this.wishStartedAt === null ? -1 : now - this.wishStartedAt;
+    const litProgress = this.relitAt === null ? 1 : limit((now - this.relitAt) / relightDuration);
     this.drawWishWind(cx, wickY, scale, wishElapsed);
-    this.drawFlame(cx, wickY, scale, smooth((progress - .79) / .21), phase, wishElapsed);
+    this.drawFlame(cx, wickY, scale, smooth((progress - .70) / .30) * smooth(litProgress), phase, wishElapsed);
     this.drawWickSmoke(cx, wickY, scale, wishElapsed);
-    this.drawWishMeteor(wishElapsed);
+    this.drawWishMeteor(cx, wickY, scale, wishElapsed);
+    this.drawRelight(cx, wickY, scale, litProgress);
   }
 
   paintTrails() {
     const ctx = this.ctx;
     ctx.globalAlpha = .29;
-    ctx.strokeStyle = '#e5b5ff';
+    ctx.strokeStyle = '#ffda9b';
     ctx.lineWidth = .75;
     ctx.stroke();
     ctx.globalAlpha = 1;
@@ -345,102 +407,169 @@ class CakeShow {
       ctx.globalAlpha = .58 + j * .072;
       ctx.fillStyle = cakeColors[j];
       ctx.beginPath();
-      for (let i = 0; i < points.length; i += 3) ctx.rect(points[i], points[i + 1], points[i + 2], points[i + 2]);
+      for (let i = 0; i < points.length; i += 3) {
+        const x = points[i], y = points[i + 1], radius = points[i + 2] * .5;
+        if (j > 2 && radius > .85) {
+          ctx.moveTo(x + radius, y);
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+        } else ctx.rect(x - radius, y - radius, radius * 2, radius * 2);
+      }
       ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
 
-  drawWire(glow, phase) {
+  drawOrbitDust(glow, phase) {
+    const ctx = this.ctx;
+    for (const mote of this.dust) {
+      const angle = mote.angle + phase * mote.speed;
+      const x = Math.cos(angle) * mote.radius;
+      const y = mote.height + Math.sin(angle) * 25 + Math.sin(phase * .57 + mote.angle) * 9;
+      const opacity = .22 + .63 * (.5 + .5 * Math.sin(phase * 2 + mote.angle * 3));
+      ctx.globalAlpha = opacity * glow;
+      ctx.fillStyle = cakeColors[mote.color];
+      ctx.fillRect(x, y, mote.size, mote.size);
+      if (mote.size > 2.6 && opacity > .63) {
+        ctx.globalAlpha *= .55;
+        ctx.fillRect(x - 3, y + mote.size / 2, mote.size + 6, .6);
+        ctx.fillRect(x + mote.size / 2, y - 3, .6, mote.size + 6);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawCakeTiers(glow, angle) {
     const ctx = this.ctx;
     ctx.globalAlpha = glow;
-    const bottomGlow = ctx.createRadialGradient(0, 108, 3, 0, 108, 143);
-    bottomGlow.addColorStop(0, '#b273f764');
-    bottomGlow.addColorStop(.54, '#9c69e83b');
-    bottomGlow.addColorStop(1, '#3b155d00');
+    const bottomGlow = ctx.createRadialGradient(0, 0, 5, 0, 0, 160);
+    bottomGlow.addColorStop(0, '#f9af557a');
+    bottomGlow.addColorStop(.48, '#c8793d49');
+    bottomGlow.addColorStop(1, '#ab653e00');
     ctx.save();
-    ctx.translate(0, 118);
+    ctx.translate(0, 130);
     ctx.scale(1, .36);
-    ctx.translate(0, -108);
     ctx.fillStyle = bottomGlow;
-    ctx.fillRect(-154, -38, 308, 294);
+    ctx.fillRect(-164, -164, 328, 328);
     ctx.restore();
 
-    const ellipse = (r, y) => ctx.ellipse(0, y, r, r * .267, 0, 0, Math.PI * 2);
-    for (const { r, top, bottom } of cakeTiers) {
-      const body = ctx.createLinearGradient(-r, 0, r, 0);
-      body.addColorStop(0, '#8e43f018');
-      body.addColorStop(.34, '#ac72ff57');
-      body.addColorStop(.66, '#de93ff39');
-      body.addColorStop(1, '#c77dca13');
+    for (const [radius, height, color] of [[157, 119, '#f9c98272'], [149, 122, '#d7996167'], [162, 125, '#fce0a747']]) {
       ctx.beginPath();
-      ctx.moveTo(-r, top);
-      ctx.lineTo(-r, bottom);
-      ctx.ellipse(0, bottom, r, r * .267, 0, Math.PI, 0, true);
-      ctx.lineTo(r, top);
-      ctx.ellipse(0, top, r, r * .267, 0, 0, Math.PI, true);
+      ctx.ellipse(0, height, radius, radius * cakeTilt, 0, 0, Math.PI * 2);
+      ctx.lineWidth = .8;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    for (const { r, top, bottom, scallops } of cakeTiers) {
+      const body = ctx.createLinearGradient(-r, 0, r, 0);
+      body.addColorStop(0, '#58978a3f');
+      body.addColorStop(.27, '#528a8670');
+      body.addColorStop(.54, '#c69c6e67');
+      body.addColorStop(.8, '#e0aa6d43');
+      body.addColorStop(1, '#e7a3682c');
+      ctx.beginPath();
+      ctx.moveTo(r, top);
+      ctx.lineTo(r, bottom);
+      ctx.ellipse(0, bottom, r, r * cakeTilt, 0, 0, Math.PI);
+      ctx.lineTo(-r, top);
+      ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, Math.PI * 2);
       ctx.closePath();
       ctx.fillStyle = body;
       ctx.fill();
-      ctx.fillStyle = '#b284ef2e';
-      ctx.strokeStyle = '#dcc0ff8a';
-      ctx.lineWidth = .75;
+      ctx.lineWidth = .8;
+      ctx.strokeStyle = '#e6cb958e';
+      ctx.stroke();
+
+      const icing = ctx.createLinearGradient(0, top - 10, 0, top + r * cakeTilt + 22);
+      icing.addColorStop(0, '#fff1c8b8');
+      icing.addColorStop(.49, '#ffdb9fb0');
+      icing.addColorStop(1, '#d491559d');
       ctx.beginPath();
-      ellipse(r, top);
+      ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, 0, true);
+      const steps = 88;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps * Math.PI;
+        const tapered = Math.sin(t) ** .45;
+        ctx.lineTo(r * Math.cos(t), top + Math.sin(t) * r * cakeTilt + icingDepth(t - angle, scallops) * tapered);
+      }
+      ctx.closePath();
+      ctx.fillStyle = icing;
       ctx.fill();
+      ctx.strokeStyle = '#ffdebda1';
       ctx.stroke();
-      ctx.strokeStyle = '#d190fa58';
+
+      const frosting = ctx.createLinearGradient(0, top - r * cakeTilt, 0, top + r * cakeTilt);
+      frosting.addColorStop(0, '#795b438f');
+      frosting.addColorStop(.50, '#d8a677b3');
+      frosting.addColorStop(1, '#ffebbcdf');
       ctx.beginPath();
-      ellipse(r, bottom);
+      ctx.ellipse(0, top, r, r * cakeTilt, 0, 0, Math.PI * 2);
+      ctx.fillStyle = frosting;
+      ctx.fill();
+      ctx.strokeStyle = '#fff0c8d0';
       ctx.stroke();
-      for (const near of [false, true]) {
+      ctx.strokeStyle = '#f1c5877a';
+      for (const offset of [7, 13]) {
         ctx.beginPath();
-        for (let line = 0; line < 11; line++) {
-          const a = phase * .145 + line * Math.PI * 2 / 11;
-          const offset = Math.sin(a) * r * .267;
-          if ((offset > 0) !== near) continue;
-          const px = Math.cos(a) * r;
-          ctx.moveTo(px, top + offset);
-          ctx.lineTo(px, bottom + offset);
-        }
-        ctx.strokeStyle = near ? '#e1aaff39' : '#e1aaff12';
+        ctx.ellipse(0, bottom - offset, r - .1, r * cakeTilt, 0, 0, Math.PI);
         ctx.stroke();
       }
     }
-    for (const r of [144, 150, 156]) {
-      ctx.strokeStyle = r === 150 ? '#e9b7fb93' : '#d67efa55';
-      ctx.beginPath();
-      ellipse(r, 111);
-      ctx.stroke();
+
+    const candle = ctx.createLinearGradient(-5, 0, 5, 0);
+    candle.addColorStop(0, '#db9a68d0');
+    candle.addColorStop(.45, '#fff0bfe8');
+    candle.addColorStop(1, '#fff7d6c3');
+    ctx.beginPath();
+    ctx.moveTo(-5, -84);
+    ctx.lineTo(-5, -142);
+    ctx.quadraticCurveTo(0, -145, 5, -142);
+    ctx.lineTo(5, -84);
+    ctx.quadraticCurveTo(0, -80, -5, -84);
+    ctx.fillStyle = candle;
+    ctx.fill();
+    ctx.strokeStyle = '#fff6d8c9';
+    ctx.stroke();
+    ctx.strokeStyle = '#9a633caa';
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    for (let y = -132; y < -87; y += 10) {
+      ctx.moveTo(-4.5, y + 4);
+      ctx.lineTo(4.6, y);
     }
+    ctx.stroke();
+    ctx.strokeStyle = '#4b382b';
+    ctx.beginPath();
+    ctx.moveTo(0, -142);
+    ctx.lineTo(.7, -148);
+    ctx.stroke();
     ctx.globalAlpha = 1;
   }
 
   drawWishWind(x, y, scale, elapsed) {
-    if (elapsed < 0 || elapsed >= 1060) return;
+    if (elapsed < 0 || elapsed >= 1160) return;
     const ctx = this.ctx;
     const span = Math.min(this.width * .90, 350 * scale);
-    for (let i = 0; i < 3; i++) {
-      const age = (elapsed - i * 115) / 820;
+    for (let i = 0; i < 4; i++) {
+      const age = (elapsed - i * 91) / 880;
       if (age <= 0 || age >= 1) continue;
       const head = x + span * blend(-.66, .85, smooth(age));
       const tail = head - span * (.30 + i * .035);
       const line = y + (9 + i * 26) * scale;
       const wave = (6 + i * 3) * scale;
       const ribbon = ctx.createLinearGradient(tail, line, head, line);
-      ribbon.addColorStop(0, '#c4afff00');
-      ribbon.addColorStop(.69, i === 0 ? '#dcccffdf' : '#d8b6ffd6');
-      ribbon.addColorStop(1, '#f4e1ff16');
-      ctx.globalAlpha = Math.sin(Math.PI * age) * (.78 - i * .14);
+      ribbon.addColorStop(0, '#bce2d400');
+      ribbon.addColorStop(.61, i % 2 ? '#a5dfd1e3' : '#ffe9bded');
+      ribbon.addColorStop(1, '#ecf8e92c');
+      ctx.globalAlpha = Math.sin(Math.PI * age) * (.88 - i * .13);
       ctx.strokeStyle = ribbon;
       ctx.lineWidth = Math.max(1, 1.25 * scale);
       ctx.beginPath();
       ctx.moveTo(tail, line + wave);
       ctx.bezierCurveTo(blend(tail, head, .37), line - wave, blend(tail, head, .76), line + wave * .55, head, line - wave * .44);
       ctx.stroke();
-      ctx.fillStyle = '#f0dcff';
-      for (let speck = 0; speck < 8; speck++) {
-        const along = (speck + 1) / 9;
+      ctx.fillStyle = i % 2 ? '#bcecdf' : '#ffe8bb';
+      for (let speck = 0; speck < 12; speck++) {
+        const along = (speck + 1) / 13;
         const px = blend(tail, head, along);
         const py = line + Math.sin(along * 11 + age * 4 + i) * wave;
         ctx.fillRect(px, py, speck % 3 === 0 ? 1.7 : 1.1, speck % 3 === 0 ? 1.7 : 1.1);
@@ -450,12 +579,12 @@ class CakeShow {
   }
 
   drawFlame(x, y, scale, glow, phase, elapsed) {
-    const fade = smooth((elapsed - 555) / (candleOutAt - 555));
+    const fade = smooth((elapsed - 495) / (candleOutAt - 495));
     const strength = 1 - fade;
     if (glow <= 0 || strength <= 0) return;
     const ctx = this.ctx, r = 15 * scale;
     const gust = smooth((elapsed - 245) / 185);
-    const bend = r * gust * (1.25 + .27 * Math.sin((elapsed - 245) * .024)) * (1 - fade * .40);
+    const bend = r * gust * (1.48 + .31 * Math.sin((elapsed - 245) * .024)) * (1 - fade * .40);
     const flicker = 1 + Math.sin(phase * 12) * (.09 + gust * .11);
     const height = r * flicker * (1 - fade * .76);
     const width = r * (1 - fade * .68);
@@ -465,8 +594,8 @@ class CakeShow {
     ctx.globalAlpha = strength * glow;
     const light = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, reach);
     light.addColorStop(0, '#ffce8ecb');
-    light.addColorStop(.34, '#fc9c936e');
-    light.addColorStop(1, '#f8a8c200');
+    light.addColorStop(.34, '#ffac676a');
+    light.addColorStop(1, '#f8b25900');
     ctx.fillStyle = light;
     ctx.fillRect(lightX - reach, lightY - reach, reach * 2, reach * 2);
     const flame = ctx.createLinearGradient(x, y, x + bend, y - height * 1.7);
@@ -488,7 +617,7 @@ class CakeShow {
     const ctx = this.ctx;
     const length = smooth(age) * 63 * scale;
     const opacity = smooth(age * 8) * (1 - smooth((age - .52) / .48));
-    ctx.strokeStyle = '#e5d5ff';
+    ctx.strokeStyle = '#cce2d6';
     ctx.lineWidth = Math.max(1.1, 1.8 * scale);
     ctx.lineCap = 'round';
     ctx.globalAlpha = opacity * .65;
@@ -504,23 +633,59 @@ class CakeShow {
     ctx.globalAlpha = 1;
   }
 
-  drawWishMeteor(elapsed) {
-    const progress = limit((elapsed - wishMeteorAt) / 830);
+  drawWishMeteor(originX, originY, scale, elapsed) {
+    const progress = limit((elapsed - wishMeteorAt) / wishFlightDuration);
     if (progress === 0 || progress === 1) return;
     const ctx = this.ctx;
-    const x = this.width * blend(.22, .95, progress);
-    const y = this.height * blend(.18, .56, progress);
-    const glow = Math.sin(progress * Math.PI);
-    ctx.globalAlpha = glow;
-    const tail = ctx.createLinearGradient(x - 113, y - 57, x, y);
-    tail.addColorStop(0, '#f7c6ff00');
-    tail.addColorStop(1, '#ffe3aa');
+    const range = Math.min(177 * scale, this.width - originX - 17);
+    const rise = Math.min(111 * scale, originY - 21);
+    const position = amount => [
+      originX + range * amount,
+      originY - rise * Math.sin(amount * Math.PI * .67) + Math.sin(amount * Math.PI * 2) * 11 * scale
+    ];
+    const [x, y] = position(progress);
+    const [trailX, trailY] = position(Math.max(0, progress - .31));
+    const glow = smooth(progress * 18) * (1 - smooth((progress - .76) / .24));
+    const tail = ctx.createLinearGradient(trailX, trailY, x, y);
+    tail.addColorStop(0, '#ffe1a000');
+    tail.addColorStop(.62, '#facd8189');
+    tail.addColorStop(1, '#fff8d3');
     ctx.strokeStyle = tail;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    ctx.globalAlpha = glow;
     ctx.beginPath();
-    ctx.moveTo(x - 113, y - 57);
-    ctx.lineTo(x, y);
+    ctx.moveTo(trailX, trailY);
+    for (let i = 1; i <= 12; i++) ctx.lineTo(...position(blend(Math.max(0, progress - .31), progress, i / 12)));
     ctx.stroke();
+    const head = ctx.createRadialGradient(x, y, 0, x, y, 15 * scale);
+    head.addColorStop(0, '#fff7d7');
+    head.addColorStop(.24, '#ffe5a9da');
+    head.addColorStop(1, '#f0aa5b00');
+    ctx.fillStyle = head;
+    ctx.fillRect(x - 15 * scale, y - 15 * scale, 30 * scale, 30 * scale);
+    for (let i = 0; i < 16; i++) {
+      const offset = i / 54;
+      if (offset >= progress) break;
+      const [px, py] = position(progress - offset);
+      ctx.globalAlpha = glow * (1 - i / 17);
+      ctx.fillStyle = i % 4 === 0 ? '#c9eddb' : '#ffeabd';
+      ctx.fillRect(px + Math.sin(i * 1.9) * 4 * scale, py + Math.cos(i * 2.3) * 6 * scale, i % 5 ? 1.25 : 2.2, i % 5 ? 1.25 : 2.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawRelight(x, y, scale, progress) {
+    if (progress <= 0 || progress >= 1) return;
+    const ctx = this.ctx;
+    const openness = 1 - smooth(progress);
+    for (let i = 0; i < 17; i++) {
+      const angle = i * 2.39996 + progress * 2;
+      const radius = (23 + i % 5 * 9) * openness * scale;
+      const size = (i % 5 ? 1.05 : 2.35) * scale;
+      ctx.fillStyle = i % 4 ? '#ffe4a3' : '#aaddca';
+      ctx.globalAlpha = Math.sin(progress * Math.PI) * (i % 3 ? .69 : 1);
+      ctx.fillRect(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius * .76 - 8 * scale, size, size);
+    }
     ctx.globalAlpha = 1;
   }
 }
@@ -591,14 +756,14 @@ class NightCity {
     resizeCanvas(this.moon, ctx, this.moonSize, this.moonSize);
     ctx.clearRect(0, 0, this.moonSize, this.moonSize);
     const light = ctx.createRadialGradient(center, center, moonR * .4, center, center, moonR * 3.6);
-    light.addColorStop(0, '#ffcaa28c');
-    light.addColorStop(.3, '#e9a7b450');
-    light.addColorStop(1, '#e9a7b400');
+    light.addColorStop(0, '#ffd4978c');
+    light.addColorStop(.3, '#efb7814e');
+    light.addColorStop(1, '#efb78100');
     ctx.fillStyle = light;
     ctx.fillRect(0, 0, this.moonSize, this.moonSize);
     const moon = ctx.createLinearGradient(center, center - moonR, center, center + moonR);
     moon.addColorStop(0, '#ffecc3');
-    moon.addColorStop(1, '#e8af9e');
+    moon.addColorStop(1, '#e9b27e');
     ctx.fillStyle = moon;
     ctx.beginPath();
     ctx.arc(center, center, moonR, 0, Math.PI * 2);
@@ -645,7 +810,7 @@ class NightCity {
     const end = x + width;
     const ridge = top - Math.min(width * .24, 21);
     const isLit = layer === 2 && this.lit.has(building.key);
-    ctx.fillStyle = layer === 0 ? '#342944' : layer === 1 ? '#272039' : hue > .5 ? '#21182f' : '#1c182d';
+    ctx.fillStyle = layer === 0 ? '#254047' : layer === 1 ? '#172f38' : hue > .5 ? '#0d232d' : '#102731';
     ctx.beginPath();
     ctx.moveTo(x, bottom);
     ctx.lineTo(x, top);
@@ -656,7 +821,7 @@ class NightCity {
     ctx.lineTo(end, bottom);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = layer === 2 ? '#b8839a27' : '#c2949e15';
+    ctx.strokeStyle = layer === 2 ? '#99b8a728' : '#b9c2a91b';
     ctx.stroke();
 
     const windowW = Math.min(10, width / (columns * 2.05));
@@ -666,7 +831,7 @@ class NightCity {
         const wx = x + (col + .5) * width / columns - windowW / 2;
         const wy = top + (floor + .7) * height / (floors + .5);
         const warm = (floor * 7 + col * 3 + Math.floor(building.windowSeed * 50)) % 5;
-        ctx.fillStyle = isLit ? (warm < 2 ? '#fff2bc' : '#ffc982') : warm === 0 ? '#e5a67470' : '#9d78933a';
+        ctx.fillStyle = isLit ? (warm < 2 ? '#fff2bc' : '#ffc982') : warm === 0 ? '#e3aa7770' : '#91b8b039';
         if (isLit) {
           ctx.shadowBlur = 9;
           ctx.shadowColor = '#ffb562b3';
@@ -709,10 +874,10 @@ class NightCity {
 
 const fireworkPalettes = [
   ['#ffd07e', '#ffe8b1', '#fff6dc'],
-  ['#e4b9ff', '#baa3ff', '#f7eaff'],
+  ['#99cde9', '#b3e7f5', '#eeffee'],
   ['#e8bc6c', '#ffd196', '#fff1c9'],
   ['#8ae1de', '#b4eaff', '#fff1be'],
-  ['#fdb5cf', '#e58cca', '#ffe2b6']
+  ['#ffb294', '#f09877', '#ffe2b6']
 ];
 
 const fireworkProfiles = {
@@ -752,7 +917,7 @@ class FireworkShow {
 
   launch() {
     if (this.busy) return;
-    if (!this.ctx) { this.onFinish(); return; }
+    if (!this.ctx) { this.onFinish(true); return; }
     this.resize();
     this.started = performance.now();
     const random = seeded(Math.floor(this.started));
@@ -879,28 +1044,31 @@ class FireworkShow {
     this.frame = 0;
     const ctx = this.ctx;
     const elapsed = now - this.started;
-    if (elapsed >= this.duration) { this.finish(); return; }
+    if (elapsed >= this.duration) { this.finish(true); return; }
     ctx.clearRect(0, 0, this.width, this.height);
     ctx.globalCompositeOperation = 'lighter';
     for (const burst of this.bursts) {
       const t = elapsed - burst.delay;
       if (t < 0 || t >= burst.rise + burst.profile.life) continue;
       const x = burst.x * this.width, y = burst.y * this.height;
-      if (t < burst.rise) this.drawRocket(burst, t / burst.rise, x, y);
-      else this.drawBurst(burst, (t - burst.rise) / burst.profile.life, x, y);
+      if (t < burst.rise) {
+        this.drawRocket(burst, t / burst.rise, x, y);
+      } else {
+        this.drawBurst(burst, (t - burst.rise) / burst.profile.life, x, y);
+      }
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     this.frame = requestAnimationFrame(this.run);
   }
 
-  finish() {
+  finish(completed) {
     if (!this.busy) return;
     this.busy = false;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.bursts = [];
     this.ctx.clearRect(0, 0, this.width, this.height);
-    this.onFinish();
+    this.onFinish(completed);
   }
 }
