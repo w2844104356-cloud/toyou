@@ -1,7 +1,8 @@
-import { SpatialWorld } from './engine/world.js?v=20261128-sharp';
+import { SpatialWorld } from './engine/world.js?v=20261128-restored';
 import { MouseCamera } from './engine/mouse.js?v=20261126-mobile';
-import { MemoryTour } from './engine/flow.js?v=20261023-depth1';
-import { makeBirthdayCards, usePaper } from './card-paper.js?v=3';
+import { MemoryTour, timelineOverview } from './engine/flow.js?v=20261128-overview';
+import { finiteSlot } from './engine/spatial.js?v=20261019-library2';
+import { makeBirthdayCards, usePaper } from './card-paper.js?v=5';
 
 export function openAlbum(section, greetings) {
   const byId = id => document.getElementById(id);
@@ -19,6 +20,7 @@ export function openAlbum(section, greetings) {
   const touchScreen = matchMedia('(pointer: coarse)').matches;
   const gestureHint = touchScreen ? '单指拖动 · 双指缩放 · 轻点贺卡' : '上下左右拖动 · 滚轮调远近 · 点卡片阅读';
   let world, controls, tour, reading = 0, frame = 0, last = 0, lastLabel = 0, visible = false;
+  let transitioning = false;
 
   function readCard(index) {
     reading = (index + cards.length) % cards.length;
@@ -106,14 +108,20 @@ export function openAlbum(section, greetings) {
     if (mode === world.mode) return;
     modeViews.set(world.mode, controls.base.toArray());
     tour.reset();
-    world.setMode(mode, modeViews.get(mode));
+    let destination = modeViews.get(mode);
+    if(!destination&&mode==='timeline'){
+      const slots=cards.map((card,index)=>{
+        const slot=card.placements?.timeline||finiteSlot('timeline',index,cards.length);
+        return {...slot,height:(slot.width-14)/card.ratio+21};
+      });
+      destination=timelineOverview(slots,world.camera.aspect,world.camera.fov);
+    }
+    destination ||= mode==='scatter'?[0,0,1650]:[0,0,2200];
+    world.setMode(mode, destination);
     world.canvas.setAttribute('aria-label', `三维贺卡，${gestureHint}`);
     controls.mode = mode;
-    const destination = modeViews.get(mode) || (mode === 'scatter' ? [0, 0, 1650] : mode === 'orbit' ? [0, 0, 2200] : null);
-    if (destination) {
-      world.alignTransition(destination);
-      controls.flyTo(destination);
-    } else tour.focus(0);
+    world.alignTransition(destination);
+    controls.flyTo(destination);
     updateControls();
   }
 
@@ -201,7 +209,7 @@ export function openAlbum(section, greetings) {
 
   function animate(now) {
     frame = 0;
-    if (!world || !visible || document.hidden || controls.paused) { last = 0; return; }
+    if (!world || !visible || transitioning || document.hidden || controls.paused) { last = 0; return; }
     const dt = last ? Math.min((now - last) / 1000, .05) : 1 / 60;
     last = now;
     tour.update(dt);
@@ -211,7 +219,7 @@ export function openAlbum(section, greetings) {
     wake();
   }
   function wake() {
-    if (!frame && world && visible && !document.hidden && !controls.paused) frame = requestAnimationFrame(animate);
+    if (!frame && world && visible && !transitioning && !document.hidden && !controls.paused) frame = requestAnimationFrame(animate);
   }
 
   byId('album-gesture').textContent = gestureHint;
@@ -226,6 +234,12 @@ export function openAlbum(section, greetings) {
   });
 
   return {
+    setTransitioning(value) {
+      transitioning = value;
+      cancelAnimationFrame(frame);
+      frame = last = 0;
+      if(!transitioning)wake();
+    },
     setVisible(value) {
       if (!world) return;
       if (visible && !value) controls.cancel();

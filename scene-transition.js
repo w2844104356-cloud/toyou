@@ -1,4 +1,4 @@
-function installSceneTransitions(scenes, veil, prepareScene) {
+function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = () => {}) {
   const settleDelay = 160;
   const nightStart = scenes.length - 2;
   const openingScenes = scenes.slice(0, nightStart);
@@ -42,6 +42,8 @@ function installSceneTransitions(scenes, veil, prepareScene) {
     veil.hidden = false;
 
     try {
+      setTransitioning(true);
+      await afterPaint();
       await veil.animate([{ opacity: 0 }, { opacity: 1 }], {
         duration: 245, easing: 'ease-in-out', fill: 'forwards'
       }).finished;
@@ -66,6 +68,7 @@ function installSceneTransitions(scenes, veil, prepareScene) {
       veil.classList.remove('is-portal');
       veil.getAnimations().forEach(animation => animation.cancel());
       running = false;
+      setTransitioning(false);
     }
   }
 

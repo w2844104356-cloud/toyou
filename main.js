@@ -164,6 +164,7 @@ const night = byId('night');
 let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
 let cityNeedsResize = true;
 let album, albumOpening, albumVisible;
+let sceneTransitionActive = false;
 
 function updateAlbum(visible) {
   albumVisible = visible;
@@ -175,9 +176,10 @@ function updateAlbum(visible) {
   const status = byId('album-status');
   status.textContent = '正在打开贺卡空间…';
   status.hidden = false;
-  albumOpening = import('./album/card-space.js?v=9')
+  albumOpening = import('./album/card-space.js?v=16')
     .then(({ openAlbum }) => {
       album = openAlbum(byId('wishes'), birthdayText.cards);
+      album.setTransitioning?.(sceneTransitionActive);
       album.setVisible(albumVisible);
     })
     .catch(() => {
@@ -247,6 +249,9 @@ document.addEventListener('visibilitychange', () => {
 onResize();
 installSceneTransitions(scenes, byId('scene-veil'), section => {
   if (section.id === 'wishes') return updateAlbum(true);
+}, active => {
+  sceneTransitionActive = active;
+  album?.setTransitioning?.(active);
 });
 if (!location.hash || location.hash === '#birthday') playIntro();
 else { intro.hidden = true; document.body.classList.remove('intro-active'); }

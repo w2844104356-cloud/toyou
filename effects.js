@@ -186,6 +186,7 @@ class CakeShow {
     this.mode = 'countdown';
     this.onTravel = onTravel;
     this.onReveal = onReveal;
+    if(this.ctx)for(let number=5;number>=1;number--)this.digit(number);
     this.started = performance.now();
     this.displayed = 5;
     this.digitFrame = -1;
@@ -266,7 +267,6 @@ class CakeShow {
       }
       const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % 1000) / digitTravelDuration);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) this.drawNumber(fraction);
-      if (this.ctx && fraction === 1 && this.displayed > 1 && !this.digits.has(this.displayed - 1)) this.digit(this.displayed - 1);
       if (elapsed >= countdownDuration) this.reveal(now);
     }
     if (this.mode !== 'countdown') {

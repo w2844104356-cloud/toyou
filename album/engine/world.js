@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import {SETTINGS as S,chunkSlots,finiteSlot,clamp,dampFactor} from './spatial.js?v=20261019-library2';
-import {TextureCache} from './textures.js?v=20261019-sync1';
+import {TextureCache} from './textures.js?v=20261128-restored';
 import {ContinuousSelection} from './selection.js?v=20261019-library2';
 import {ChunkLifetime} from './chunks.js?v=20261019-library2';
 import {easeFlow} from './flow.js?v=20261023-depth1';
@@ -114,10 +114,20 @@ export class SpatialWorld {
   }
   setMode(mode,destination){
     if(mode===this.mode)return;
+    const preserveOrbitCards = this.mode==='orbit'&&mode==='timeline';
     const old=[...this.items.values(),...this.outgoing],representatives=new Map();
-    // Reuse the currently strongest representative, including an interrupted exit.
-    const strength=item=>(item.drawnFrame===this.frame?2:0)+item.opacity;
-    for(const item of old){const prior=representatives.get(item.photo.id);if(!prior||strength(item)>strength(prior))representatives.set(item.photo.id,item);}
+    // Choose the visible print nearest the screen center for orbit-to-timeline travel.
+    const isVisible=item=>item.drawnFrame===this.frame&&item.opacity>.012;
+    const strength=item=>(isVisible(item)?2:0)+item.opacity;
+    const centerDistance=item=>{
+      const projected=this.vector.copy(item.mesh.position).project(this.camera);
+      return (projected.x*this.camera.aspect)**2+projected.y**2;
+    };
+    for(const item of old){
+      const prior=representatives.get(item.photo.id);
+      const compareCenters=preserveOrbitCards&&prior&&isVisible(item)&&isVisible(prior);
+      if(!prior||(compareCenters?centerDistance(item)<centerDistance(prior):strength(item)>strength(prior)))representatives.set(item.photo.id,item);
+    }
     this.mode=mode;this.chunks.clear();this.chunkLife.clear();this.lastCell='';this.lastStream=0;this.orbitWindow='';this.transition=this.reducedMotion?1:0;this.focusId=null;
     this.canvas?.setAttribute('aria-label',mode==='orbit'?'锥形照片空间，左右拖动环绕，上下拖动延伸，滚轮靠近退远，点击照片查看':'照片空间，鼠标拖动平移，滚轮前进后退，点击照片查看');
     this.items=new Map();this.outgoing=[];this.transitionSources=null;this.selection=new ContinuousSelection();this.lastVisible.clear();this.lastDrawn.clear();this.previousCandidates.clear();this.morphCameraStart=(this.viewBase||this.camera?.position||new THREE.Vector3()).clone();this.morphCameraTarget=null;
@@ -129,11 +139,14 @@ export class SpatialWorld {
     slots.forEach(original=>{
       const slot=mode==='orbit'&&this.slotBindings?this.bindSlot(original):original;
       const i=slot.photo,p=this.photos[i],prior=representatives.get(p.id),item=prior&&!reused.has(prior)?prior:this.makeItem(slot,slot.key);
-      reused.add(item);item.start=item.mesh.position.clone();item.startWidth=item.mesh.scale.x;item.startHeight=item.mesh.scale.y;item.startTilt=item.mesh.rotation.z;item.entering=item.opacity<=.012;
+      reused.add(item);item.start=item.mesh.position.clone();item.startWidth=item.mesh.scale.x;item.startHeight=item.mesh.scale.y;item.startTilt=item.mesh.rotation.z;item.entering=item.opacity<=.012;item.startOpacity=preserveOrbitCards?item.opacity:undefined;
       item.slot=slot;item.key=slot.key;item.photo=p;item.wanted=true;item.mesh.userData.photo=i;this.items.set(slot.key,item);
     });
     for(const item of old)if(!reused.has(item)){
-      if(item.opacity>.012){item.exitOpacity=item.opacity;item.exitTime=0;item.exitPosition=item.mesh.position.clone();item.exitCamera=(this.viewBase||this.camera?.position||new THREE.Vector3()).clone();this.outgoing.push(item);}
+      if(item.opacity>.012){
+        item.exitOpacity=item.opacity;item.exitTime=0;item.exitPosition=item.mesh.position.clone();item.exitCamera=(this.viewBase||this.camera?.position||new THREE.Vector3()).clone();
+        this.outgoing.push(item);
+      }
       else{this.scene.remove(item.mesh);item.mesh.material.dispose();}
     }
     // Rapid repeated switching cannot accumulate unlimited temporary meshes.
@@ -225,7 +238,7 @@ export class SpatialWorld {
         const w=item.slot.width,h=(w-14)/item.photo.ratio+21,frame=compensate?morphFrame(item.start,item.slot,this.morphCameraStart,this.morphCameraTarget,view,t,item.startWidth,item.startHeight,w,h,framing):null;
         if(frame){item.mesh.position.set(frame.x,frame.y,frame.z);item.mesh.scale.set(frame.width,frame.height,1);}
         else{item.mesh.position.lerpVectors(item.start,this.vector.set(item.slot.x,item.slot.y,item.slot.z),t);if(correction)item.mesh.position.add(correction);item.mesh.scale.set(item.startWidth+(w-item.startWidth)*t,item.startHeight+(h-item.startHeight)*t,1);}
-        item.mesh.rotation.z=item.startTilt+(item.slot.tilt-item.startTilt)*t;item.mesh.material.uniforms.imageRect.value.set(7/w,14/h,(w-14)/w,(h-21)/h);if(morphDone)item.start=null;
+        item.mesh.rotation.z=item.startTilt+(item.slot.tilt-item.startTilt)*t;item.mesh.material.uniforms.imageRect.value.set(7/w,14/h,(w-14)/w,(h-21)/h);if(morphDone){item.start=null;item.startOpacity=undefined;}
       }
       item.depth=camera.z-item.mesh.position.z;item.distance=item.mesh.position.distanceTo(camera);
       this.sphere.center.copy(item.mesh.position);this.sphere.radius=Math.hypot(item.mesh.scale.x,item.mesh.scale.y)*.5;
@@ -270,7 +283,8 @@ export class SpatialWorld {
       const texture=this.cache.get(item.photo.id);if(item.opacity>.15&&!texture)this.textureDropouts++;let opacity=0;
       if(visibleKeys.has(key)&&texture){const far=1-clamp((item.depth-S.fadeStart)/(S.far-S.fadeStart),0,1),near=clamp((item.depth-70)/S.nearFade,0,1);opacity=far*far*near;
       }
-      item.opacity=texture?item.opacity+(opacity-item.opacity)*opacityStep:0;
+      const moving=item.start&&item.startOpacity!==undefined;
+      item.opacity=texture?(moving?item.startOpacity+(opacity-item.startOpacity)*t:item.opacity+(opacity-item.opacity)*opacityStep):0;
       const material=item.mesh.material;material.uniforms.unavailable.value=item.photo.missing||item.photo.readError?1:0;material.uniforms.alpha.value=item.opacity;material.uniforms.picture.value=texture||null;
       item.mesh.visible=!!texture&&item.opacity>.012;
       if(item.mesh.visible&&visibleKeys.has(key))this.visible.push(item);
@@ -280,7 +294,8 @@ export class SpatialWorld {
     this.lastVisible=new Map(accepted.filter(i=>i.opacity>.15).map(i=>[i.key,true]));
     this.outgoing=this.outgoing.filter(item=>{
       if(item.exitPosition)item.mesh.position.copy(item.exitPosition).add(view).sub(item.exitCamera);
-      item.exitTime+=dt;item.opacity=item.exitOpacity*(1-easeFlow(item.exitTime/(this.reducedMotion ? .18 : 1.2)));
+      item.exitTime+=dt;
+      item.opacity=item.exitOpacity*(1-easeFlow(item.exitTime/(this.reducedMotion ? .18 : 1.2)));
       item.mesh.material.uniforms.alpha.value=item.opacity;
       const texture=this.cache.get(item.photo.id);if(texture)item.mesh.material.uniforms.picture.value=texture;
       if(item.opacity<=.005){this.scene.remove(item.mesh);item.mesh.material.dispose();return false;}return true;

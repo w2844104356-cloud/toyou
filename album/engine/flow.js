@@ -13,6 +13,19 @@ export function photoStop(slot,ratio,aspect=1.8){
   return [slot.x-depth*.445*aspect*.12,slot.y,slot.z+depth];
 }
 
+export function timelineOverview(slots,aspect=1.8,fov=48){
+  if(!slots.length)return [0,0,1650];
+  const left=Math.min(...slots.map(slot=>slot.x-slot.width/2));
+  const right=Math.max(...slots.map(slot=>slot.x+slot.width/2));
+  const top=Math.max(...slots.map(slot=>slot.y+slot.height/2));
+  const bottom=Math.min(...slots.map(slot=>slot.y-slot.height/2));
+  const columns=aspect<.8?3:6;
+  const width=Math.min(right-left,245+(columns-1)*440);
+  const halfHeight=Math.tan(fov*Math.PI/360);
+  const depth=Math.max(1700,width/(2*halfHeight*aspect*.82),(top-bottom)/(2*halfHeight*.76));
+  return [(left+right)/2,(top+bottom)/2,Math.max(...slots.map(slot=>slot.z))+Math.min(depth,4200)];
+}
+
 // Frame the actual prints (not a uniform CSS scale). Ignore extreme panoramas
 // when choosing the common distance; preserve every original aspect ratio.
 export function orbitCruiseDistance(photos,aspect=1.8){
