@@ -1,7 +1,6 @@
 const limit = (n, low = 0, high = 1) => Math.min(high, Math.max(low, n));
 const blend = (from, to, amount) => from + (to - from) * amount;
 const smooth = t => { const x = limit(t); return x * x * (3 - 2 * x); };
-const touchCanvas = matchMedia('(pointer: coarse)').matches;
 
 function seeded(seed) {
   return () => {
@@ -11,7 +10,7 @@ function seeded(seed) {
 }
 
 function resizeCanvas(canvas, ctx, width, height) {
-  const dpr = Math.min(devicePixelRatio || 1, touchCanvas ? 1.25 : 1.65);
+  const dpr = Math.min(devicePixelRatio || 1, 3, Math.sqrt(8000000 / Math.max(1, width * height)));
   const pixelWidth = Math.round(width * dpr), pixelHeight = Math.round(height * dpr);
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
@@ -30,7 +29,7 @@ function paintStars(canvas) {
     const x = random() * width, y = random() * height;
     const size = .55 + random() ** 3 * 1.75;
     ctx.globalAlpha = .18 + random() * .64;
-    ctx.fillStyle = i % 5 === 0 ? '#ffd6a4' : '#e0cdfc';
+    ctx.fillStyle = i % 5 === 0 ? '#f4dbaf' : '#e0cdfc';
     ctx.fillRect(x, y, size, size);
   }
   ctx.globalAlpha = 1;
@@ -41,7 +40,7 @@ const cakeTiers = [
   { r: 102, top: -25, bottom: 38, scallops: 11 },
   { r: 69, top: -79, bottom: -26, scallops: 9 }
 ];
-const cakeColors = ['#61a5a1', '#94c9bf', '#e4a66f', '#ffc78a', '#ffe4ad', '#fff5d7'];
+const cakeColors = ['#8d6fb1', '#c2d7ed', '#b395cd', '#e8c899', '#e4d2ef', '#fcf3e9'];
 const cakeTilt = .251;
 const countdownDuration = 5000;
 const digitTravelDuration = 640;
@@ -394,7 +393,7 @@ class CakeShow {
   paintTrails() {
     const ctx = this.ctx;
     ctx.globalAlpha = .29;
-    ctx.strokeStyle = '#ffda9b';
+    ctx.strokeStyle = '#f3d7a7';
     ctx.lineWidth = .75;
     ctx.stroke();
     ctx.globalAlpha = 1;
@@ -442,9 +441,9 @@ class CakeShow {
     const ctx = this.ctx;
     ctx.globalAlpha = glow;
     const bottomGlow = ctx.createRadialGradient(0, 0, 5, 0, 0, 160);
-    bottomGlow.addColorStop(0, '#f9af557a');
-    bottomGlow.addColorStop(.48, '#c8793d49');
-    bottomGlow.addColorStop(1, '#ab653e00');
+    bottomGlow.addColorStop(0, '#ae8bd27a');
+    bottomGlow.addColorStop(.48, '#8d69ab49');
+    bottomGlow.addColorStop(1, '#79568f00');
     ctx.save();
     ctx.translate(0, 130);
     ctx.scale(1, .36);
@@ -452,7 +451,7 @@ class CakeShow {
     ctx.fillRect(-164, -164, 328, 328);
     ctx.restore();
 
-    for (const [radius, height, color] of [[157, 119, '#f9c98272'], [149, 122, '#d7996167'], [162, 125, '#fce0a747']]) {
+    for (const [radius, height, color] of [[157, 119, '#e9c99272'], [149, 122, '#d7a66167'], [162, 125, '#f4dbaf47']]) {
       ctx.beginPath();
       ctx.ellipse(0, height, radius, radius * cakeTilt, 0, 0, Math.PI * 2);
       ctx.lineWidth = .8;
@@ -461,11 +460,11 @@ class CakeShow {
     }
     for (const { r, top, bottom, scallops } of cakeTiers) {
       const body = ctx.createLinearGradient(-r, 0, r, 0);
-      body.addColorStop(0, '#58978a3f');
-      body.addColorStop(.27, '#528a8670');
-      body.addColorStop(.54, '#c69c6e67');
-      body.addColorStop(.8, '#e0aa6d43');
-      body.addColorStop(1, '#e7a3682c');
+      body.addColorStop(0, '#7a5e913f');
+      body.addColorStop(.27, '#70588470');
+      body.addColorStop(.54, '#b496cc67');
+      body.addColorStop(.8, '#cbb1df43');
+      body.addColorStop(1, '#c0a4d72c');
       ctx.beginPath();
       ctx.moveTo(r, top);
       ctx.lineTo(r, bottom);
@@ -476,13 +475,13 @@ class CakeShow {
       ctx.fillStyle = body;
       ctx.fill();
       ctx.lineWidth = .8;
-      ctx.strokeStyle = '#e6cb958e';
+      ctx.strokeStyle = '#e6c8958e';
       ctx.stroke();
 
       const icing = ctx.createLinearGradient(0, top - 10, 0, top + r * cakeTilt + 22);
-      icing.addColorStop(0, '#fff1c8b8');
-      icing.addColorStop(.49, '#ffdb9fb0');
-      icing.addColorStop(1, '#d491559d');
+      icing.addColorStop(0, '#f1e7f8b8');
+      icing.addColorStop(.49, '#dbcaedb0');
+      icing.addColorStop(1, '#9a7db69d');
       ctx.beginPath();
       ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, 0, true);
       const steps = 88;
@@ -494,20 +493,20 @@ class CakeShow {
       ctx.closePath();
       ctx.fillStyle = icing;
       ctx.fill();
-      ctx.strokeStyle = '#ffdebda1';
+      ctx.strokeStyle = '#f7e5c5a1';
       ctx.stroke();
 
       const frosting = ctx.createLinearGradient(0, top - r * cakeTilt, 0, top + r * cakeTilt);
-      frosting.addColorStop(0, '#795b438f');
-      frosting.addColorStop(.50, '#d8a677b3');
-      frosting.addColorStop(1, '#ffebbcdf');
+      frosting.addColorStop(0, '#65467d8f');
+      frosting.addColorStop(.50, '#b496cbb3');
+      frosting.addColorStop(1, '#e8d8f3df');
       ctx.beginPath();
       ctx.ellipse(0, top, r, r * cakeTilt, 0, 0, Math.PI * 2);
       ctx.fillStyle = frosting;
       ctx.fill();
-      ctx.strokeStyle = '#fff0c8d0';
+      ctx.strokeStyle = '#f8e9cfd0';
       ctx.stroke();
-      ctx.strokeStyle = '#f1c5877a';
+      ctx.strokeStyle = '#e8c8907a';
       for (const offset of [7, 13]) {
         ctx.beginPath();
         ctx.ellipse(0, bottom - offset, r - .1, r * cakeTilt, 0, 0, Math.PI);
@@ -516,9 +515,9 @@ class CakeShow {
     }
 
     const candle = ctx.createLinearGradient(-5, 0, 5, 0);
-    candle.addColorStop(0, '#db9a68d0');
-    candle.addColorStop(.45, '#fff0bfe8');
-    candle.addColorStop(1, '#fff7d6c3');
+    candle.addColorStop(0, '#dbab68d0');
+    candle.addColorStop(.45, '#f7e5c7e8');
+    candle.addColorStop(1, '#faefdbc3');
     ctx.beginPath();
     ctx.moveTo(-5, -84);
     ctx.lineTo(-5, -142);
@@ -527,9 +526,9 @@ class CakeShow {
     ctx.quadraticCurveTo(0, -80, -5, -84);
     ctx.fillStyle = candle;
     ctx.fill();
-    ctx.strokeStyle = '#fff6d8c9';
+    ctx.strokeStyle = '#faefddc9';
     ctx.stroke();
-    ctx.strokeStyle = '#9a633caa';
+    ctx.strokeStyle = '#9a733caa';
     ctx.lineWidth = 1.35;
     ctx.beginPath();
     for (let y = -132; y < -87; y += 10) {
@@ -537,7 +536,7 @@ class CakeShow {
       ctx.lineTo(4.6, y);
     }
     ctx.stroke();
-    ctx.strokeStyle = '#4b382b';
+    ctx.strokeStyle = '#4b3e2b';
     ctx.beginPath();
     ctx.moveTo(0, -142);
     ctx.lineTo(.7, -148);
@@ -557,9 +556,9 @@ class CakeShow {
       const line = y + (9 + i * 26) * scale;
       const wave = (6 + i * 3) * scale;
       const ribbon = ctx.createLinearGradient(tail, line, head, line);
-      ribbon.addColorStop(0, '#bce2d400');
-      ribbon.addColorStop(.61, i % 2 ? '#a5dfd1e3' : '#ffe9bded');
-      ribbon.addColorStop(1, '#ecf8e92c');
+      ribbon.addColorStop(0, '#bfcfdf00');
+      ribbon.addColorStop(.61, i % 2 ? '#a9c2dbe3' : '#f7e5c5ed');
+      ribbon.addColorStop(1, '#eaf0f72c');
       ctx.globalAlpha = Math.sin(Math.PI * age) * (.88 - i * .13);
       ctx.strokeStyle = ribbon;
       ctx.lineWidth = Math.max(1, 1.25 * scale);
@@ -567,7 +566,7 @@ class CakeShow {
       ctx.moveTo(tail, line + wave);
       ctx.bezierCurveTo(blend(tail, head, .37), line - wave, blend(tail, head, .76), line + wave * .55, head, line - wave * .44);
       ctx.stroke();
-      ctx.fillStyle = i % 2 ? '#bcecdf' : '#ffe8bb';
+      ctx.fillStyle = i % 2 ? '#c0d4e8' : '#f7e4c3';
       for (let speck = 0; speck < 12; speck++) {
         const along = (speck + 1) / 13;
         const px = blend(tail, head, along);
@@ -593,15 +592,15 @@ class CakeShow {
     const reach = r * (1.7 + 1.5 * strength);
     ctx.globalAlpha = strength * glow;
     const light = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, reach);
-    light.addColorStop(0, '#ffce8ecb');
-    light.addColorStop(.34, '#ffac676a');
-    light.addColorStop(1, '#f8b25900');
+    light.addColorStop(0, '#ecd0a1cb');
+    light.addColorStop(.34, '#e5c0816a');
+    light.addColorStop(1, '#e2b86f00');
     ctx.fillStyle = light;
     ctx.fillRect(lightX - reach, lightY - reach, reach * 2, reach * 2);
     const flame = ctx.createLinearGradient(x, y, x + bend, y - height * 1.7);
-    flame.addColorStop(0, '#ffaa65');
-    flame.addColorStop(.55, '#fff0b7');
-    flame.addColorStop(1, '#fff8d4');
+    flame.addColorStop(0, '#e5c07f');
+    flame.addColorStop(.55, '#f6e2c0');
+    flame.addColorStop(1, '#faeed9');
     ctx.fillStyle = flame;
     ctx.beginPath();
     ctx.moveTo(x, y + 1);
@@ -617,7 +616,7 @@ class CakeShow {
     const ctx = this.ctx;
     const length = smooth(age) * 63 * scale;
     const opacity = smooth(age * 8) * (1 - smooth((age - .52) / .48));
-    ctx.strokeStyle = '#cce2d6';
+    ctx.strokeStyle = '#ced7e0';
     ctx.lineWidth = Math.max(1.1, 1.8 * scale);
     ctx.lineCap = 'round';
     ctx.globalAlpha = opacity * .65;
@@ -647,9 +646,9 @@ class CakeShow {
     const [trailX, trailY] = position(Math.max(0, progress - .31));
     const glow = smooth(progress * 18) * (1 - smooth((progress - .76) / .24));
     const tail = ctx.createLinearGradient(trailX, trailY, x, y);
-    tail.addColorStop(0, '#ffe1a000');
-    tail.addColorStop(.62, '#facd8189');
-    tail.addColorStop(1, '#fff8d3');
+    tail.addColorStop(0, '#f4d9ab00');
+    tail.addColorStop(.62, '#e9c99289');
+    tail.addColorStop(1, '#faedd8');
     ctx.strokeStyle = tail;
     ctx.lineWidth = Math.max(1.2, 1.5 * scale);
     ctx.globalAlpha = glow;
@@ -658,9 +657,9 @@ class CakeShow {
     for (let i = 1; i <= 12; i++) ctx.lineTo(...position(blend(Math.max(0, progress - .31), progress, i / 12)));
     ctx.stroke();
     const head = ctx.createRadialGradient(x, y, 0, x, y, 15 * scale);
-    head.addColorStop(0, '#fff7d7');
-    head.addColorStop(.24, '#ffe5a9da');
-    head.addColorStop(1, '#f0aa5b00');
+    head.addColorStop(0, '#faefdc');
+    head.addColorStop(.24, '#f5ddb3da');
+    head.addColorStop(1, '#e1af6a00');
     ctx.fillStyle = head;
     ctx.fillRect(x - 15 * scale, y - 15 * scale, 30 * scale, 30 * scale);
     for (let i = 0; i < 16; i++) {
@@ -668,7 +667,7 @@ class CakeShow {
       if (offset >= progress) break;
       const [px, py] = position(progress - offset);
       ctx.globalAlpha = glow * (1 - i / 17);
-      ctx.fillStyle = i % 4 === 0 ? '#c9eddb' : '#ffeabd';
+      ctx.fillStyle = i % 4 === 0 ? '#ccdbea' : '#f7e5c5';
       ctx.fillRect(px + Math.sin(i * 1.9) * 4 * scale, py + Math.cos(i * 2.3) * 6 * scale, i % 5 ? 1.25 : 2.2, i % 5 ? 1.25 : 2.2);
     }
     ctx.globalAlpha = 1;
@@ -682,7 +681,7 @@ class CakeShow {
       const angle = i * 2.39996 + progress * 2;
       const radius = (23 + i % 5 * 9) * openness * scale;
       const size = (i % 5 ? 1.05 : 2.35) * scale;
-      ctx.fillStyle = i % 4 ? '#ffe4a3' : '#aaddca';
+      ctx.fillStyle = i % 4 ? '#f4daae' : '#aec3d9';
       ctx.globalAlpha = Math.sin(progress * Math.PI) * (i % 3 ? .69 : 1);
       ctx.fillRect(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius * .76 - 8 * scale, size, size);
     }
@@ -756,14 +755,14 @@ class NightCity {
     resizeCanvas(this.moon, ctx, this.moonSize, this.moonSize);
     ctx.clearRect(0, 0, this.moonSize, this.moonSize);
     const light = ctx.createRadialGradient(center, center, moonR * .4, center, center, moonR * 3.6);
-    light.addColorStop(0, '#ffd4978c');
-    light.addColorStop(.3, '#efb7814e');
-    light.addColorStop(1, '#efb78100');
+    light.addColorStop(0, '#edd4a98c');
+    light.addColorStop(.3, '#e7c4894e');
+    light.addColorStop(1, '#e7c48900');
     ctx.fillStyle = light;
     ctx.fillRect(0, 0, this.moonSize, this.moonSize);
     const moon = ctx.createLinearGradient(center, center - moonR, center, center + moonR);
-    moon.addColorStop(0, '#ffecc3');
-    moon.addColorStop(1, '#e9b27e');
+    moon.addColorStop(0, '#f8e7ca');
+    moon.addColorStop(1, '#e5c182');
     ctx.fillStyle = moon;
     ctx.beginPath();
     ctx.arc(center, center, moonR, 0, Math.PI * 2);
@@ -773,7 +772,7 @@ class NightCity {
     const stars = this.skyStars.getContext('2d');
     resizeCanvas(this.skyStars, stars, w, this.starsHeight);
     stars.clearRect(0, 0, w, this.starsHeight);
-    stars.fillStyle = '#ffe1b8';
+    stars.fillStyle = '#f6e3c1';
     const random = seeded(34);
     for (let i = 0; i < 58; i++) {
       stars.globalAlpha = .23 + random() * .47;
@@ -810,7 +809,7 @@ class NightCity {
     const end = x + width;
     const ridge = top - Math.min(width * .24, 21);
     const isLit = layer === 2 && this.lit.has(building.key);
-    ctx.fillStyle = layer === 0 ? '#254047' : layer === 1 ? '#172f38' : hue > .5 ? '#0d232d' : '#102731';
+    ctx.fillStyle = layer === 0 ? '#372943' : layer === 1 ? '#281b34' : hue > .5 ? '#1e1327' : '#21152c';
     ctx.beginPath();
     ctx.moveTo(x, bottom);
     ctx.lineTo(x, top);
@@ -821,7 +820,7 @@ class NightCity {
     ctx.lineTo(end, bottom);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = layer === 2 ? '#99b8a728' : '#b9c2a91b';
+    ctx.strokeStyle = layer === 2 ? '#9ba8b628' : '#abb5c01b';
     ctx.stroke();
 
     const windowW = Math.min(10, width / (columns * 2.05));
@@ -831,10 +830,10 @@ class NightCity {
         const wx = x + (col + .5) * width / columns - windowW / 2;
         const wy = top + (floor + .7) * height / (floors + .5);
         const warm = (floor * 7 + col * 3 + Math.floor(building.windowSeed * 50)) % 5;
-        ctx.fillStyle = isLit ? (warm < 2 ? '#fff2bc' : '#ffc982') : warm === 0 ? '#e3aa7770' : '#91b8b039';
+        ctx.fillStyle = isLit ? (warm < 2 ? '#f7e4c4' : '#eacc97') : warm === 0 ? '#e3bb7770' : '#94a4b539';
         if (isLit) {
           ctx.shadowBlur = 9;
-          ctx.shadowColor = '#ffb562b3';
+          ctx.shadowColor = '#e4be7db3';
         }
         ctx.fillRect(wx, wy, windowW, windowH);
         ctx.shadowBlur = 0;
@@ -873,11 +872,11 @@ class NightCity {
 }
 
 const fireworkPalettes = [
-  ['#ffd07e', '#ffe8b1', '#fff6dc'],
-  ['#99cde9', '#b3e7f5', '#eeffee'],
-  ['#e8bc6c', '#ffd196', '#fff1c9'],
-  ['#8ae1de', '#b4eaff', '#fff1be'],
-  ['#ffb294', '#f09877', '#ffe2b6']
+  ['#e9ca94', '#f6e0ba', '#fbf1e0'],
+  ['#9fc1e3', '#bad4ee', '#f1f6fc'],
+  ['#b695d4', '#d8c0ed', '#f5eafc'],
+  ['#91b5da', '#c3daf0', '#f7e5c6'],
+  ['#e6aa9a', '#edc4ba', '#fae6d5']
 ];
 
 const fireworkProfiles = {
@@ -966,7 +965,7 @@ class FireworkShow {
     const tail = ctx.createLinearGradient(headX, headY, tailX, tailY);
     tail.addColorStop(0, burst.colors[2]);
     tail.addColorStop(.24, burst.colors[0]);
-    tail.addColorStop(1, '#ffc29e00');
+    tail.addColorStop(1, '#f3d8aa00');
     ctx.globalAlpha = .92;
     ctx.strokeStyle = tail;
     ctx.lineWidth = this.width < 660 ? 1.9 : 2.45;
@@ -995,7 +994,7 @@ class FireworkShow {
       const glow = ctx.createRadialGradient(x, y, 0, x, y, glowRadius);
       glow.addColorStop(0, colors[2]);
       glow.addColorStop(.36, colors[0]);
-      glow.addColorStop(1, '#ffe7a900');
+      glow.addColorStop(1, '#f5ddb300');
       ctx.globalAlpha = .54 * (1 - age / .16);
       ctx.fillStyle = glow;
       ctx.fillRect(x - glowRadius, y - glowRadius, glowRadius * 2, glowRadius * 2);

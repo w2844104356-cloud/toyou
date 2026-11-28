@@ -1,7 +1,7 @@
-import { SpatialWorld } from './engine/world.js?v=20261126-mobile';
+import { SpatialWorld } from './engine/world.js?v=20261128-sharp';
 import { MouseCamera } from './engine/mouse.js?v=20261126-mobile';
 import { MemoryTour } from './engine/flow.js?v=20261023-depth1';
-import { makeBirthdayCards, usePaper } from './card-paper.js';
+import { makeBirthdayCards, usePaper } from './card-paper.js?v=3';
 
 export function openAlbum(section, greetings) {
   const byId = id => document.getElementById(id);

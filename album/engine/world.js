@@ -21,13 +21,11 @@ gl_FragColor=vec4(c,alpha);
 export class SpatialWorld {
   constructor(host,onPick,{touchScreen=false}={}){
     this.host=host;this.auditVisibility=!touchScreen;
-    this.renderer=new THREE.WebGLRenderer({antialias:!touchScreen,alpha:true,powerPreference:'default'});
-    const dpr = devicePixelRatio || 1;
-    this.renderer.setPixelRatio(touchScreen ? Math.min(dpr,1.25) : clamp(dpr,1.5,2));
+    this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'default'});
     this.renderer.setClearColor(0xf5f4ef,0);this.renderer.outputColorSpace=THREE.SRGBColorSpace;
     this.canvas=this.renderer.domElement;this.canvas.className='space-canvas';this.canvas.setAttribute('aria-label','照片空间，鼠标拖动平移，滚轮前进后退，点击照片查看');host.replaceChildren(this.canvas);
     this.camera=new THREE.PerspectiveCamera(48,1,40,6100);this.camera.position.set(0,0,1650);
-    this.scene=new THREE.Scene();this.geometry=new THREE.PlaneGeometry(1,1);this.cache=new TextureCache(S.textureLimit,Math.min(8,this.renderer.capabilities.getMaxAnisotropy()),texture=>this.renderer.initTexture(texture));
+    this.scene=new THREE.Scene();this.geometry=new THREE.PlaneGeometry(1,1);this.cache=new TextureCache(S.textureLimit,Math.min(16,this.renderer.capabilities.getMaxAnisotropy()),texture=>this.renderer.initTexture(texture));
     this.items=new Map();this.chunks=new Map();this.chunkLife=new ChunkLifetime(S.residentChunks,S.releaseGraceMs);this.layoutCache=new Map();this.photos=[];this.mode='scatter';this.frustum=new THREE.Frustum();this.matrix=new THREE.Matrix4();this.sphere=new THREE.Sphere();this.vector=new THREE.Vector3();this.ray=new THREE.Raycaster();this.pointer=new THREE.Vector2();
     this.lastStream=0;this.lastCell='';this.streamMs=0;this.streamMaxMs=0;this.streams=0;this.visible=[];this.selection=new ContinuousSelection();this.transition=1;this.origin=new THREE.Vector3();this.rebases=0;this.lastStreamPosition=new THREE.Vector3();this.createdChunks=0;this.releasedChunks=0;this.unexpectedDrops=0;this.lastVisible=new Map();this.coldCenterFrames=0;this.interiorAdmissions=0;this.textureDropouts=0;this.previousCandidates=new Set();this.frame=0;this.lastDrawn=new Map();this.visibilityEvents=[];this.visibilityFaultFrames=0;
     this.outgoing=[];this.focusId=null;this.onPick=onPick;this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.resize();
@@ -35,8 +33,10 @@ export class SpatialWorld {
   }
   resize(){
     const w=this.host.clientWidth,h=this.host.clientHeight;
-    if(!w||!h||(w===this.width&&h===this.height))return;
+    const pixelRatio = Math.min(devicePixelRatio || 1, 3, Math.sqrt(8000000 / Math.max(1, w * h)));
+    if(!w||!h||(w===this.width&&h===this.height&&pixelRatio===this.renderer.getPixelRatio()))return;
     this.width=w;this.height=h;this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w,h,false);this.lastCell='';
   }
   setPhotos(photos,bindings=[]){this.clearItems();this.cache.clear();this.layoutCache.clear();this.slotBindings=new Map(bindings);this.bindingRevision=0;this.catalogUpdates=0;this.photos=photos;if(!photos.length)this.renderer.render(this.scene,this.camera);this.lastCell='';this.lastStream=0;this.transition=0;if(this.mode==='orbit')this.streamOrbit(0);else if(this.mode==='timeline')this.photos.forEach((p,i)=>{const slot=this.photoSlot(i);this.makeItem(slot,slot.key);});}

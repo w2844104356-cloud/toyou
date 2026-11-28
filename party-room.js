@@ -10,7 +10,7 @@ function createPartyRoom(section) {
   const machine = stage.querySelector('[data-party-prop="bubbles"]');
   const announce = message => { feedback.textContent = message; };
   const bubbles = createPartyBubbles(stage, machine, controls, sprinkle, announce);
-  const colors = ['#ffe0a0', '#f4b199', '#cbead5', '#9fe4d9', '#fff1dc'];
+  const colors = ['#e8c899', '#e7b7aa', '#d6c0e8', '#aec9e4', '#f6edf9'];
   const fleckDensity = matchMedia('(pointer: coarse)').matches ? .72 : 1;
   const bursts = new Map();
   let meteorFlight;
@@ -80,13 +80,13 @@ function createPartyRoom(section) {
         });
         sprinkle(button, 14);
       }
-      return opened ? '礼物盒里吹出一阵风，两只气球一起跳了个舞。' : '青绿礼物合上了，还可以再打开。';
+      return opened ? '礼物盒里吹出一阵风，两只气球一起跳了个舞。' : '雾蓝礼物合上了，还可以再打开。';
     },
     'gold-gift'(button) {
       const open = toggle(button);
       stage.classList.toggle('has-party-lights', open);
       if (open) sprinkle(button, 26, true);
-      return open ? '金色礼物打开了，灯光正在桌面上跳舞。' : '派对灯光熄下来了。';
+      return open ? '杏桃礼物打开了，灯光正在桌面上跳舞。' : '派对灯光熄下来了。';
     },
     cake(button, figure) {
       const lit = toggle(button);

@@ -26,7 +26,7 @@ function createPartyBubbles(stage, machine, controls, sprinkle, announce) {
     const startY = nozzle.top - box.top;
     const announcement = weightless ? '泡泡在半空打转。点一下试试。' : '泡泡飘起来了。点它就会破。';
     announce(announcement);
-    const colors = ['#c2f4e4', '#ffe6b4', '#ffd0bb', '#ace2e6'];
+    const colors = ['#c6dbf0', '#f6e1bd', '#f7e4c3', '#b0c9e2'];
 
     colors.forEach((color, index) => {
       const bubble = document.createElement('button');

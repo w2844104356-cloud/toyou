@@ -1,10 +1,10 @@
 const paperStyles = [
-  { light: '#fff1d8', shade: '#dec9b9', ink: '#563947', symbol: '✦', frame: 'postcard' },
-  { light: '#f7eaff', shade: '#d2b8e6', ink: '#503971', symbol: '☾', frame: 'arch' },
-  { light: '#ffece7', shade: '#e0afb5', ink: '#6a4054', symbol: '✿', frame: 'stamp' },
-  { light: '#e8f0ff', shade: '#acbddd', ink: '#374569', symbol: '✧', frame: 'fold' },
-  { light: '#fef0c3', shade: '#e1bf85', ink: '#664332', symbol: '☼', frame: 'scallop' },
-  { light: '#665480', shade: '#2f294d', ink: '#ffe7c5', symbol: '✶', frame: 'orbit' }
+  { light: '#f5ede1', shade: '#dfcdb9', ink: '#554053', symbol: '✦', frame: 'postcard' },
+  { light: '#f1e9f7', shade: '#cdb9df', ink: '#503d67', symbol: '☾', frame: 'arch' },
+  { light: '#f8e7e3', shade: '#ddbdc8', ink: '#674052', symbol: '✿', frame: 'stamp' },
+  { light: '#e8eff6', shade: '#b6cadd', ink: '#354760', symbol: '✧', frame: 'fold' },
+  { light: '#f7e7ce', shade: '#dfb79b', ink: '#684a41', symbol: '☼', frame: 'scallop' },
+  { light: '#766185', shade: '#3a294d', ink: '#eed9b9', symbol: '✶', frame: 'orbit' }
 ];
 
 export function usePaper(element, paper) {
@@ -56,11 +56,13 @@ function paintFrame(ctx, width, height, frame) {
 
 function thumbnail(card) {
   const canvas = document.createElement('canvas');
-  canvas.width = card.width;
-  canvas.height = card.height;
-  const { width, height } = canvas;
+  const { width, height } = card;
+  const resolution = 2;
+  canvas.width = width * resolution;
+  canvas.height = height * resolution;
   const { light, shade, ink, frame, symbol } = card.paper;
   const ctx = canvas.getContext('2d');
+  ctx.scale(resolution, resolution);
   const center = width / 2;
   const gradient = ctx.createLinearGradient(15, 12, width, height);
   gradient.addColorStop(0, light);

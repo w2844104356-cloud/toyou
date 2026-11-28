@@ -175,7 +175,7 @@ function updateAlbum(visible) {
   const status = byId('album-status');
   status.textContent = '正在打开贺卡空间…';
   status.hidden = false;
-  albumOpening = import('./album/card-space.js?v=7')
+  albumOpening = import('./album/card-space.js?v=9')
     .then(({ openAlbum }) => {
       album = openAlbum(byId('wishes'), birthdayText.cards);
       album.setVisible(albumVisible);
