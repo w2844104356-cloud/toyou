@@ -42,8 +42,10 @@ const cakeTiers = [
 ];
 const cakeColors = ['#8d6fb1', '#c2d7ed', '#b395cd', '#e8c899', '#e4d2ef', '#fcf3e9'];
 const cakeTilt = .251;
-const countdownDuration = 5000;
-const digitTravelDuration = 640;
+const digitTravelDuration = 570;
+const digitHoldDuration = 630;
+const digitBeatDuration = digitTravelDuration + digitHoldDuration;
+const countdownDuration = 5 * digitBeatDuration;
 const cakeTravelDuration = 1810;
 const candleOutAt = 1070;
 const wishMeteorAt = 1040;
@@ -118,6 +120,9 @@ class CakeShow {
       height: (random() - .58) * 168, speed: .08 + random() * .16,
       size: .45 + random() ** 2 * 2.5, color: index % 7 === 0 ? 5 : index % 4 === 0 ? 1 : 3
     }));
+    this.digitGroups = cakeColors.map((_, color) => ({ color, indices: [] }));
+    this.paths.forEach((path, i) => this.digitGroups[path.color].indices.push(i));
+    this.digitGroups = this.digitGroups.filter(group => group.indices.length);
     this.digits = new Map();
     this.mode = 'cake';
     this.frame = 0;
@@ -145,7 +150,6 @@ class CakeShow {
     }
     if (this.mode !== 'morph') this.stride = this.width < 680 ? 2 : 1;
     if (this.ctx) resizeCanvas(this.canvas, this.ctx, this.width, this.height);
-    this.digits.clear();
     if (this.mode === 'countdown') {
       this.paintedNumber = false;
       this.digitFrame = -1;
@@ -165,17 +169,19 @@ class CakeShow {
     ctx.fillText(String(number), 90, 111);
     const { data } = ctx.getImageData(0, 0, 180, 220);
     const locations = [];
-    const size = Math.min(this.width, this.height) * .00245;
     for (let y = 6; y < 215; y += 2) {
       for (let x = 5; x < 175; x += 2) {
         if (data[(y * 180 + x) * 4 + 3] > 150) locations.push([x - 90, y - 109]);
       }
     }
     const random = seeded(number * 279);
-    const position = Array.from({ length: this.count }, (_, i) => {
-      const [x, y] = locations[Math.min(locations.length - 1, Math.floor(i * locations.length / this.count))] || [0, 0];
-      return [this.width * .5 + (x + random() * 1.6) * size, this.height * .492 + (y + random() * 1.6) * size];
-    });
+    // Store glyph coordinates once. Viewport changes only affect the projection.
+    const position = new Float32Array(this.count * 2);
+    for (let i = 0; i < this.count; i++) {
+      const [x, y] = locations[Math.floor(i * locations.length / this.count)] || [0, 0];
+      position[i * 2] = x + random() * 1.6;
+      position[i * 2 + 1] = y + random() * 1.6;
+    }
     this.digits.set(number, position);
     return position;
   }
@@ -186,8 +192,11 @@ class CakeShow {
     this.mode = 'countdown';
     this.onTravel = onTravel;
     this.onReveal = onReveal;
-    if(this.ctx)for(let number=5;number>=1;number--)this.digit(number);
-    this.started = performance.now();
+    if (this.ctx) {
+      for (let number = 5; number >= 1; number--) this.digit(number);
+      this.ctx.clearRect(0, 0, this.width, this.height);
+    }
+    this.started = null;
     this.displayed = 5;
     this.digitFrame = -1;
     this.stride = this.width < 680 ? 2 : 1;
@@ -258,14 +267,15 @@ class CakeShow {
     }
 
     if (this.mode === 'countdown') {
+      if (this.started === null) this.started = now;
       const elapsed = Math.max(0, now - this.started);
       this.progressBar.style.transform = `scaleX(${limit(elapsed / countdownDuration)})`;
-      this.displayed = Math.max(1, 5 - Math.floor(elapsed / 1000));
+      this.displayed = Math.max(1, 5 - Math.floor(elapsed / digitBeatDuration));
       const digitLabel = String(this.displayed);
       if (this.number.textContent !== digitLabel) {
         this.number.textContent = digitLabel;
       }
-      const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % 1000) / digitTravelDuration);
+      const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % digitBeatDuration) / digitTravelDuration);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) this.drawNumber(fraction);
       if (elapsed >= countdownDuration) this.reveal(now);
     }
@@ -296,30 +306,48 @@ class CakeShow {
     const target = this.digit(digit);
     const previous = digit < 5 ? this.digit(digit + 1) : null;
     const spread = Math.min(this.width, this.height);
-    const passes = this.colorPasses;
-    for (const group of passes) group.length = 0;
-    ctx.clearRect(0, 0, this.width, this.height);
+    const scale = spread * .00245;
+    const cx = this.width * .5, cy = this.height * .492;
+    // A glyph extends at most 109 sample units vertically. Include its
+    // initial scatter (.14) and curved travel (.085), plus antialiased edges.
+    const extent = Math.ceil(spread * .50 + 4);
+    ctx.clearRect(cx - extent, cy - extent, extent * 2, extent * 2);
     ctx.beginPath();
     for (let i = 0; i < this.count; i += this.stride) {
       const path = this.paths[i];
-      const [x, y] = target[i];
-      const x0 = previous ? previous[i][0] : x + path.x * spread * .14;
-      const y0 = previous ? previous[i][1] : y + path.y * spread * .12;
+      const offset = i * 2;
+      const x = cx + target[offset] * scale;
+      const y = cy + target[offset + 1] * scale;
+      const x0 = previous ? cx + previous[offset] * scale : x + path.x * spread * .14;
+      const y0 = previous ? cy + previous[offset + 1] * scale : y + path.y * spread * .12;
       const amount = smooth((fraction - path.delay) / (1 - path.delay));
-      const arc = Math.sin(Math.PI * amount) * spread * .085;
+      const arc = Math.sin(Math.PI * amount) * spread * .032;
       const px = blend(x0, x, amount) + path.x * arc;
       const py = blend(y0, y, amount) + path.y * arc;
       this.particleX[i] = px;
       this.particleY[i] = py;
-      const size = this.digitSize(i);
-      passes[path.color].push(px, py, size);
       if (i % 14 === 0 && arc > 1) {
         ctx.moveTo(px + (x0 - px) * .19, py + (y0 - py) * .19);
         ctx.lineTo(px, py);
       }
     }
     this.paintTrails();
-    this.paintDots();
+    for (const group of this.digitGroups) {
+      ctx.fillStyle = cakeColors[group.color];
+      ctx.globalAlpha = .58 + group.color * .072;
+      ctx.beginPath();
+      for (const i of group.indices) {
+        if (this.stride === 2 && i % 2) continue;
+        const x = this.particleX[i], y = this.particleY[i];
+        const size = this.digitSize(i), radius = size * .5;
+        if (group.color > 2 && radius > .85) {
+          ctx.moveTo(x + radius, y);
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+        } else ctx.rect(x - radius, y - radius, size, size);
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   digitSize(index) { return (index % 13 === 0 ? 2.38 : 1.32) * (this.stride === 2 ? 1.16 : 1); }
