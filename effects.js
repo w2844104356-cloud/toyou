@@ -9,8 +9,11 @@ function seeded(seed) {
   };
 }
 
-function resizeCanvas(canvas, ctx, width, height) {
-  const dpr = Math.min(devicePixelRatio || 1, 3, Math.sqrt(8000000 / Math.max(1, width * height)));
+function canvasDensity(width, height) {
+  return Math.min(devicePixelRatio || 1, 3, Math.sqrt(8000000 / Math.max(1, width * height)));
+}
+
+function resizeCanvas(canvas, ctx, width, height, dpr = canvasDensity(width, height)) {
   const pixelWidth = Math.round(width * dpr), pixelHeight = Math.round(height * dpr);
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
@@ -47,6 +50,7 @@ const digitHoldDuration = 630;
 const digitBeatDuration = digitTravelDuration + digitHoldDuration;
 const countdownDuration = 5 * digitBeatDuration;
 const cakeTravelDuration = 1810;
+const maxCakeTravelStep = 34;
 const candleOutAt = 1070;
 const wishMeteorAt = 1040;
 const wishFlightDuration = 1180;
@@ -95,16 +99,45 @@ function cakePoints() {
   return points.sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
+function makeCakeGlow(width, height, pixelScale, innerRadius, stops) {
+  const image = document.createElement('canvas');
+  image.width = Math.max(1, Math.ceil(width * pixelScale));
+  image.height = Math.max(1, Math.ceil(height * pixelScale));
+  const ctx = image.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.scale(image.width / 2, image.height / 2);
+  const light = ctx.createRadialGradient(1, 1, innerRadius, 1, 1, 1);
+  for (const [offset, color] of stops) light.addColorStop(offset, color);
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, 2, 2);
+  return image;
+}
+
 class CakeShow {
   constructor(canvas, stage) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    const debug = new URLSearchParams(location.search);
+    const forceCanvas = debug.get('cake-debug') === '1' && debug.get('cake-renderer') === '2d';
+    this.forceCanvas = forceCanvas;
+    this.ctx = canvas.getContext('2d', { willReadFrequently: forceCanvas });
+    this.cakeInk = null;
+    this.preparedSurface = false;
     this.stage = stage;
     this.number = document.querySelector('#intro-number');
     this.progressBar = document.querySelector('#intro-progress');
     this.points = cakePoints();
     this.count = this.points.length;
-    this.colorPasses = cakeColors.map(() => []);
+    this.colorPasses = cakeColors.map(() => new Float32Array(this.count * 3));
+    this.colorLengths = new Uint32Array(cakeColors.length);
+    // Sample the fixed icing outline once; only the rotation changes each frame.
+    this.icingOutlines = cakeTiers.map(({ r, top, scallops }) =>
+      Array.from({ length: 89 }, (_, i) => {
+        const t = i / 88 * Math.PI;
+        const sine = Math.sin(t);
+        return { x: r * Math.cos(t), y: top + sine * r * cakeTilt,
+          taper: sine ** .45, cosWave: Math.cos(t * scallops), sinWave: Math.sin(t * scallops) };
+      })
+    );
     this.particleX = new Float32Array(this.count);
     this.particleY = new Float32Array(this.count);
     const random = seeded(27348);
@@ -136,25 +169,72 @@ class CakeShow {
 
   resize() {
     const oldWidth = this.width, oldHeight = this.height;
-    this.width = this.canvas.clientWidth;
-    this.height = this.canvas.clientHeight;
+    const oldPixelWidth = this.canvas.width, oldPixelHeight = this.canvas.height;
+    const oldSurfaceTop = this.surfaceTop;
+    this.width = document.documentElement.clientWidth;
+    this.height = document.documentElement.clientHeight;
     const stageWidth = this.stage.clientWidth, stageHeight = this.stage.clientHeight;
     if (stageWidth && stageHeight) {
       this.stage.style.setProperty('--candle-hit-top', `${stageHeight * .533 - 163 * cakeScale(stageWidth, stageHeight)}px`);
     }
-    if (this.mode === 'morph' && oldWidth && oldHeight) {
+    if (this.mode === 'morph' && this.startX && oldWidth && oldHeight) {
       for (let i = 0; i < this.count; i++) {
         this.startX[i] *= this.width / oldWidth;
         this.startY[i] *= this.height / oldHeight;
       }
     }
-    if (this.mode !== 'morph') this.stride = this.width < 680 ? 2 : 1;
-    if (this.ctx) resizeCanvas(this.canvas, this.ctx, this.width, this.height);
+    if (this.mode !== 'morph') this.stride = this.width < 680 ? (this.constrainedParticles ? 3 : 2) : 1;
+    if (this.ctx) this.resizeSurface();
+    this.particleRenderer?.resize(this);
+    if (this.canvas.width !== oldPixelWidth || this.canvas.height !== oldPixelHeight || oldSurfaceTop !== this.surfaceTop) {
+      this.cakeInk = null;
+      this.preparedSurface = false;
+    }
+    if (this.ctx && stageWidth && stageHeight) {
+      const pixelScale = cakeScale(stageWidth, stageHeight) * this.ctx.getTransform().a;
+      if (pixelScale !== this.glowScale) {
+        this.glowScale = pixelScale;
+        this.baseGlow = makeCakeGlow(320, 320 * .36, pixelScale, 5 / 160, [
+          [0, '#ae8bd27a'], [.48, '#8d69ab49'], [1, '#79568f00']
+        ]);
+        this.flameGlow = makeCakeGlow(96, 96, pixelScale, 0, [
+          [0, '#ecd0a1cb'], [.34, '#e5c0816a'], [1, '#e2b86f00']
+        ]);
+      }
+    }
     if (this.mode === 'countdown') {
       this.paintedNumber = false;
       this.digitFrame = -1;
     }
     this.wake();
+  }
+
+  resizeSurface() {
+    const { canvas, ctx, width, height } = this;
+    const density = canvasDensity(width, height);
+    this.surfaceTop = null;
+    let surfaceHeight = height;
+    if (width <= 640) {
+      // The mobile artwork occupies a strip of the first section. Keep its
+      // original pixel density while avoiding a full-screen texture upload.
+      const stage = this.stage.getBoundingClientRect();
+      const center = stage.top + window.scrollY + stage.height * .533;
+      const scale = cakeScale(stage.width, stage.height);
+      const digitsY = height * .492;
+      const digitsExtent = Math.min(width, height) * .5 + 8;
+      const top = Math.max(0, Math.floor(Math.min(digitsY - digitsExtent, center - 300 * scale - 32)));
+      const bottom = Math.ceil(Math.max(digitsY + digitsExtent, center + 200 * scale + 32));
+      if (bottom > top && bottom - top < height) {
+        this.surfaceTop = top;
+        surfaceHeight = bottom - top;
+      }
+    }
+    canvas.style.position = this.surfaceTop === null ? '' : 'absolute';
+    canvas.style.top = this.surfaceTop === null ? '' : `${this.surfaceTop}px`;
+    canvas.style.bottom = this.surfaceTop === null ? '' : 'auto';
+    canvas.style.height = this.surfaceTop === null ? '' : `${surfaceHeight}px`;
+    resizeCanvas(canvas, ctx, width, surfaceHeight, density);
+    if (this.surfaceTop !== null) ctx.translate(0, -this.surfaceTop);
   }
 
   digit(number) {
@@ -186,20 +266,40 @@ class CakeShow {
     return position;
   }
 
+  initParticles() {
+    if (!this.ctx || this.particleRenderer || this.forceCanvas) return;
+    this.constrainedParticles = this.width < 680 && navigator.deviceMemory > 0 &&
+      navigator.deviceMemory <= 2 && navigator.hardwareConcurrency <= 4;
+    this.stride = this.width < 680 ? (this.constrainedParticles ? 3 : 2) : 1;
+    this.particleRenderer = new CakeParticleRenderer(this);
+  }
+
   startIntro(onTravel, onReveal) {
     this.resetWish();
     this.yaw = this.yawTarget = 0;
     this.mode = 'countdown';
+    this.cakeInk = null;
     this.onTravel = onTravel;
     this.onReveal = onReveal;
+    this.initParticles();
     if (this.ctx) {
       for (let number = 5; number >= 1; number--) this.digit(number);
+      if (!this.preparedSurface && this.width && this.height) {
+        // Exercise the complete cake draw on the actual surface before the clock
+        // starts. Read one pixel to flush deferred Canvas2D work before clearing.
+        this.drawCake(performance.now(), 1);
+        if (!this.particleRenderer?.ready) {
+          this.ctx.getImageData(Math.floor(this.canvas.width / 2), Math.floor(this.canvas.height / 2), 1, 1);
+        }
+        this.preparedSurface = true;
+      }
       this.ctx.clearRect(0, 0, this.width, this.height);
+      this.cakeInk = null;
     }
     this.started = null;
     this.displayed = 5;
     this.digitFrame = -1;
-    this.stride = this.width < 680 ? 2 : 1;
+    this.stride = this.width < 680 ? (this.constrainedParticles ? 3 : 2) : 1;
     this.paintedNumber = false;
     this.number.textContent = '5';
     this.progressBar.style.transform = 'scaleX(0)';
@@ -210,26 +310,34 @@ class CakeShow {
   reveal(now = performance.now()) {
     if (this.mode !== 'countdown') return;
     if (this.ctx && !this.paintedNumber) this.drawNumber(0);
-    this.startX = this.particleX.slice();
-    this.startY = this.particleY.slice();
+    this.morphDigit = this.displayed;
+    this.morphFraction = this.digitFrame;
+    this.startX = this.particleRenderer?.ready ? null : this.particleX;
+    this.startY = this.particleRenderer?.ready ? null : this.particleY;
     this.mode = 'morph';
-    this.opened = now;
+    this.morphElapsed = 0;
+    this.lastMorphFrame = now;
     this.progressBar.style.transform = 'scaleX(1)';
     this.onTravel();
     this.wake();
   }
 
   wish(onComplete) {
-    if (this.wishStartedAt !== null) return false;
+    if (this.wishStartedAt !== null || this.pendingWish) return false;
     const now = performance.now();
-    // The wish button arrives during the opening transition. Give the candle time to form first.
-    this.wishStartedAt = this.mode === 'morph' ? Math.max(now, this.opened + cakeTravelDuration) : now;
+    // If a wish was requested during the opening, start it at the first full cake frame.
+    if (this.mode === 'morph') this.pendingWish = onComplete;
+    else this.startWish(now, onComplete);
+    this.wake();
+    return true;
+  }
+
+  startWish(now, onComplete) {
+    this.wishStartedAt = now;
     this.wishTimer = setTimeout(() => {
       this.wishTimer = null;
       onComplete();
-    }, this.wishStartedAt - now + wishDuration);
-    this.wake();
-    return true;
+    }, wishDuration);
   }
 
   relight(onComplete) {
@@ -246,6 +354,7 @@ class CakeShow {
 
   resetWish() {
     clearTimeout(this.wishTimer);
+    this.pendingWish = null;
     this.wishTimer = this.wishStartedAt = this.relitAt = null;
   }
 
@@ -256,13 +365,14 @@ class CakeShow {
   wake() {
     if (this.frame || document.hidden) return;
     const needsIntro = this.mode !== 'cake';
-    if (this.visible || needsIntro) this.frame = requestAnimationFrame(this.nextFrame);
+    if (needsIntro || (this.visible && !this.pageTurning)) this.frame = requestAnimationFrame(this.nextFrame);
   }
 
   nextFrame(now) {
     this.frame = 0;
     if (!this.visible && this.mode === 'cake') {
       this.ctx?.clearRect(0, 0, this.width, this.height);
+      this.particleRenderer?.clear();
       return;
     }
 
@@ -277,19 +387,33 @@ class CakeShow {
       }
       const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % digitBeatDuration) / digitTravelDuration);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) this.drawNumber(fraction);
-      if (elapsed >= countdownDuration) this.reveal(now);
+      if (elapsed >= countdownDuration) {
+        this.reveal(now);
+        return;
+      }
     }
     if (this.mode !== 'countdown') {
-      const progress = this.mode === 'morph' ? limit((now - this.opened) / cakeTravelDuration) : 1;
-      this.drawCake(now, progress);
-      if (this.mode === 'morph' && progress >= .62 && this.onReveal) {
-        const reveal = this.onReveal;
-        this.onReveal = null;
-        reveal();
+      if (this.mode === 'morph') {
+        // A delayed browser frame must not jump a large part of the path.
+        this.morphElapsed += limit(now - this.lastMorphFrame, 0, maxCakeTravelStep);
+        this.lastMorphFrame = now;
       }
-      if (progress === 1) {
+      const progress = this.mode === 'morph' ? limit(this.morphElapsed / cakeTravelDuration) : 1;
+      this.drawCake(now, progress);
+      if (this.mode === 'morph' && progress === 1) {
         this.mode = 'cake';
         this.startX = this.startY = null;
+        // Present the final particle frame before the browser first paints
+        // the title and controls. Their entrance must not interrupt the morph.
+        const reveal = this.onReveal;
+        this.onReveal = null;
+        requestAnimationFrame(() => {
+          if (this.mode === 'cake') reveal();
+        });
+        if (this.pendingWish) {
+          this.startWish(performance.now(), this.pendingWish);
+          this.pendingWish = null;
+        }
       }
     }
 
@@ -301,6 +425,18 @@ class CakeShow {
     this.paintedDigit = this.displayed;
     this.paintedNumber = true;
     if (!this.ctx) return;
+    if (this.particleRenderer?.draw(this, this.displayed, fraction)) {
+      if (this.cakeInk) {
+        const {x, y, width, height} = this.cakeInk;
+        this.ctx.clearRect(x, y, width, height);
+        this.cakeInk = null;
+      }
+      return;
+    }
+    this.paintNumber(fraction);
+  }
+
+  paintNumber(fraction, paint = true) {
     const ctx = this.ctx;
     const digit = this.displayed;
     const target = this.digit(digit);
@@ -311,8 +447,11 @@ class CakeShow {
     // A glyph extends at most 109 sample units vertically. Include its
     // initial scatter (.14) and curved travel (.085), plus antialiased edges.
     const extent = Math.ceil(spread * .50 + 4);
-    ctx.clearRect(cx - extent, cy - extent, extent * 2, extent * 2);
-    ctx.beginPath();
+    if (paint) {
+      ctx.clearRect(cx - extent, cy - extent, extent * 2, extent * 2);
+      this.cakeInk = { x: cx - extent, y: cy - extent, width: extent * 2, height: extent * 2 };
+      ctx.beginPath();
+    }
     for (let i = 0; i < this.count; i += this.stride) {
       const path = this.paths[i];
       const offset = i * 2;
@@ -326,18 +465,19 @@ class CakeShow {
       const py = blend(y0, y, amount) + path.y * arc;
       this.particleX[i] = px;
       this.particleY[i] = py;
-      if (i % 14 === 0 && arc > 1) {
+      if (paint && i % 14 === 0 && arc > 1) {
         ctx.moveTo(px + (x0 - px) * .19, py + (y0 - py) * .19);
         ctx.lineTo(px, py);
       }
     }
+    if (!paint) return;
     this.paintTrails();
     for (const group of this.digitGroups) {
       ctx.fillStyle = cakeColors[group.color];
       ctx.globalAlpha = .58 + group.color * .072;
       ctx.beginPath();
       for (const i of group.indices) {
-        if (this.stride === 2 && i % 2) continue;
+        if (i % this.stride) continue;
         const x = this.particleX[i], y = this.particleY[i];
         const size = this.digitSize(i), radius = size * .5;
         if (group.color > 2 && radius > .85) {
@@ -355,11 +495,20 @@ class CakeShow {
   drawCake(now, progress) {
     const ctx = this.ctx;
     if (!ctx) return;
-    ctx.clearRect(0, 0, this.width, this.height);
+    // Clear last frame's ink even if scrolling moved the stage since then.
+    const ink = this.cakeInk;
+    if (ink) ctx.clearRect(ink.x, ink.y, ink.width, ink.height);
+    else if (!this.particleRenderer?.ready || this.wishStartedAt !== null || this.relitAt !== null) {
+      ctx.clearRect(0, 0, this.width, this.height);
+    }
     const bounds = this.stage.getBoundingClientRect();
-    if (bounds.bottom <= 0 || bounds.top >= this.height) return;
+    if (bounds.bottom <= 0 || bounds.top >= this.height) {
+      this.particleRenderer?.clear();
+      return;
+    }
     const cx = bounds.left + bounds.width * .5;
-    const cy = bounds.top + bounds.height * .533;
+    const scrollOffset = this.surfaceTop === null ? 0 : window.scrollY;
+    const cy = bounds.top + scrollOffset + bounds.height * .533;
     const scale = cakeScale(bounds.width, bounds.height);
     const phase = now / 1000;
     const glow = smooth((progress - .44) / .56);
@@ -369,7 +518,13 @@ class CakeShow {
     const yCenter = cy + bob;
     const inTransit = progress < 1;
 
-    if (glow > 0) {
+    const wishInFlight = this.wishStartedAt !== null && now - this.wishStartedAt < wishDuration;
+    // Include tiers, orbit dust, candle and relight. The moving particles and
+    // their trails extend this rectangle during the morph.
+    let left = cx - 190 * scale, right = cx + 190 * scale;
+    let top = yCenter - 225 * scale, bottom = yCenter + 192 * scale;
+
+    if (!this.particleRenderer?.ready && glow > 0) {
       ctx.save();
       ctx.translate(cx, yCenter);
       ctx.scale(scale, scale);
@@ -379,9 +534,46 @@ class CakeShow {
     }
 
     const cos = Math.cos(angle), sin = Math.sin(angle);
+    const wishElapsed = this.wishStartedAt === null ? -1 : now - this.wishStartedAt;
+    const litProgress = this.relitAt === null ? 1 : limit((now - this.relitAt) / relightDuration);
+    const flame = smooth((progress - .70) / .30) * smooth(litProgress);
+    const gpu = this.particleRenderer?.draw(this, this.morphDigit ?? this.displayed ?? 5,
+      this.morphFraction ?? 1, progress, cx, yCenter, scale, cos, sin, phase, glow, angle,
+      wishElapsed < 0 ? flame : 0);
+    if (!gpu) {
+      if (inTransit && !this.startX) {
+        // Graphics context loss mid-morph: reconstruct the exact last digit on CPU.
+        this.paintNumber(this.morphFraction, false);
+        this.startX = this.particleX;
+        this.startY = this.particleY;
+      }
+      this.drawCakeParticles(progress, cx, yCenter, scale, cos, sin, phase, inTransit, left, right, top, bottom);
+    } else if (wishInFlight) {
+      this.cakeInk = null;
+    }
+    if (wishInFlight) this.cakeInk = null;
+    const wickY = yCenter - 148 * scale;
+    this.drawWishWind(cx, wickY, scale, wishElapsed);
+    if (!gpu || wishElapsed >= 0) this.drawFlame(cx, wickY, scale, flame, phase, wishElapsed);
+    this.drawWickSmoke(cx, wickY, scale, wishElapsed);
+    this.drawWishMeteor(cx, wickY, scale, wishElapsed, scrollOffset);
+    this.drawRelight(cx, wickY, scale, litProgress);
+  }
+
+  fitCakeInk(left, right, top, bottom) {
+    const area = this.cakeInk ?? {};
+    area.x = Math.floor(left) - 5;
+    area.y = Math.floor(top) - 5;
+    area.width = Math.ceil(right) + 5 - area.x;
+    area.height = Math.ceil(bottom) + 5 - area.y;
+    return area;
+  }
+
+  drawCakeParticles(progress, cx, yCenter, scale, cos, sin, phase, inTransit, left, right, top, bottom) {
+    const ctx = this.ctx;
     const spread = Math.min(this.width, this.height);
     const passes = this.colorPasses;
-    for (const group of passes) group.length = 0;
+    this.colorLengths.fill(0);
     ctx.beginPath();
     for (let i = 0; i < this.count; i += this.stride) {
       const p = this.points[i];
@@ -399,23 +591,30 @@ class CakeShow {
         y = blend(fromY, goalY, mix) + arc * (path.y * .15 - .065) * spread;
         size = blend(this.digitSize(i), size, mix);
         if (progress < path.changeColor) shade = path.color;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
         if (i % 14 === 0 && arc > .07) {
-          ctx.moveTo(x + (fromX - x) * .13, y + (fromY - y) * .13);
+          const trailX = x + (fromX - x) * .13, trailY = y + (fromY - y) * .13;
+          left = Math.min(left, trailX);
+          right = Math.max(right, trailX);
+          top = Math.min(top, trailY);
+          bottom = Math.max(bottom, trailY);
+          ctx.moveTo(trailX, trailY);
           ctx.lineTo(x, y);
         }
       }
-      passes[shade].push(x, y, size);
+      const offset = this.colorLengths[shade];
+      const buffer = passes[shade];
+      buffer[offset] = x;
+      buffer[offset + 1] = y;
+      buffer[offset + 2] = size;
+      this.colorLengths[shade] = offset + 3;
     }
+    this.cakeInk = this.fitCakeInk(left, right, top, bottom);
     if (inTransit) this.paintTrails();
     this.paintDots();
-    const wickY = yCenter - 148 * scale;
-    const wishElapsed = this.wishStartedAt === null ? -1 : now - this.wishStartedAt;
-    const litProgress = this.relitAt === null ? 1 : limit((now - this.relitAt) / relightDuration);
-    this.drawWishWind(cx, wickY, scale, wishElapsed);
-    this.drawFlame(cx, wickY, scale, smooth((progress - .70) / .30) * smooth(litProgress), phase, wishElapsed);
-    this.drawWickSmoke(cx, wickY, scale, wishElapsed);
-    this.drawWishMeteor(cx, wickY, scale, wishElapsed);
-    this.drawRelight(cx, wickY, scale, litProgress);
   }
 
   paintTrails() {
@@ -434,7 +633,7 @@ class CakeShow {
       ctx.globalAlpha = .58 + j * .072;
       ctx.fillStyle = cakeColors[j];
       ctx.beginPath();
-      for (let i = 0; i < points.length; i += 3) {
+      for (let i = 0; i < this.colorLengths[j]; i += 3) {
         const x = points[i], y = points[i + 1], radius = points[i + 2] * .5;
         if (j > 2 && radius > .85) {
           ctx.moveTo(x + radius, y);
@@ -466,18 +665,20 @@ class CakeShow {
   }
 
   drawCakeTiers(glow, angle) {
+    this.ctx.globalAlpha = glow;
+    this.drawCakePlate();
+    cakeTiers.forEach((tier, index) => {
+      this.drawTierBody(tier);
+      this.drawTierIcing(tier, index, angle);
+      this.drawTierTop(tier);
+    });
+    this.drawCakeCandle();
+    this.ctx.globalAlpha = 1;
+  }
+
+  drawCakePlate() {
     const ctx = this.ctx;
-    ctx.globalAlpha = glow;
-    const bottomGlow = ctx.createRadialGradient(0, 0, 5, 0, 0, 160);
-    bottomGlow.addColorStop(0, '#ae8bd27a');
-    bottomGlow.addColorStop(.48, '#8d69ab49');
-    bottomGlow.addColorStop(1, '#79568f00');
-    ctx.save();
-    ctx.translate(0, 130);
-    ctx.scale(1, .36);
-    ctx.fillStyle = bottomGlow;
-    ctx.fillRect(-164, -164, 328, 328);
-    ctx.restore();
+    if (this.baseGlow) ctx.drawImage(this.baseGlow, -160, 130 - 160 * .36, 320, 320 * .36);
 
     for (const [radius, height, color] of [[157, 119, '#e9c99272'], [149, 122, '#d7a66167'], [162, 125, '#f4dbaf47']]) {
       ctx.beginPath();
@@ -486,62 +687,78 @@ class CakeShow {
       ctx.strokeStyle = color;
       ctx.stroke();
     }
-    for (const { r, top, bottom, scallops } of cakeTiers) {
-      const body = ctx.createLinearGradient(-r, 0, r, 0);
-      body.addColorStop(0, '#7a5e913f');
-      body.addColorStop(.27, '#70588470');
-      body.addColorStop(.54, '#b496cc67');
-      body.addColorStop(.8, '#cbb1df43');
-      body.addColorStop(1, '#c0a4d72c');
-      ctx.beginPath();
-      ctx.moveTo(r, top);
-      ctx.lineTo(r, bottom);
-      ctx.ellipse(0, bottom, r, r * cakeTilt, 0, 0, Math.PI);
-      ctx.lineTo(-r, top);
-      ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, Math.PI * 2);
-      ctx.closePath();
-      ctx.fillStyle = body;
-      ctx.fill();
-      ctx.lineWidth = .8;
-      ctx.strokeStyle = '#e6c8958e';
-      ctx.stroke();
+  }
 
-      const icing = ctx.createLinearGradient(0, top - 10, 0, top + r * cakeTilt + 22);
-      icing.addColorStop(0, '#f1e7f8b8');
-      icing.addColorStop(.49, '#dbcaedb0');
-      icing.addColorStop(1, '#9a7db69d');
-      ctx.beginPath();
-      ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, 0, true);
-      const steps = 88;
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps * Math.PI;
-        const tapered = Math.sin(t) ** .45;
-        ctx.lineTo(r * Math.cos(t), top + Math.sin(t) * r * cakeTilt + icingDepth(t - angle, scallops) * tapered);
-      }
-      ctx.closePath();
-      ctx.fillStyle = icing;
-      ctx.fill();
-      ctx.strokeStyle = '#f7e5c5a1';
-      ctx.stroke();
+  drawTierBody({ r, top, bottom }) {
+    const ctx = this.ctx;
+    const body = ctx.createLinearGradient(-r, 0, r, 0);
+    body.addColorStop(0, '#7a5e913f');
+    body.addColorStop(.27, '#70588470');
+    body.addColorStop(.54, '#b496cc67');
+    body.addColorStop(.8, '#cbb1df43');
+    body.addColorStop(1, '#c0a4d72c');
+    ctx.beginPath();
+    ctx.moveTo(r, top);
+    ctx.lineTo(r, bottom);
+    ctx.ellipse(0, bottom, r, r * cakeTilt, 0, 0, Math.PI);
+    ctx.lineTo(-r, top);
+    ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, Math.PI * 2);
+    ctx.closePath();
+    ctx.fillStyle = body;
+    ctx.fill();
+    ctx.lineWidth = .8;
+    ctx.strokeStyle = '#e6c8958e';
+    ctx.stroke();
 
-      const frosting = ctx.createLinearGradient(0, top - r * cakeTilt, 0, top + r * cakeTilt);
-      frosting.addColorStop(0, '#65467d8f');
-      frosting.addColorStop(.50, '#b496cbb3');
-      frosting.addColorStop(1, '#e8d8f3df');
-      ctx.beginPath();
-      ctx.ellipse(0, top, r, r * cakeTilt, 0, 0, Math.PI * 2);
-      ctx.fillStyle = frosting;
-      ctx.fill();
-      ctx.strokeStyle = '#f8e9cfd0';
-      ctx.stroke();
-      ctx.strokeStyle = '#e8c8907a';
-      for (const offset of [7, 13]) {
-        ctx.beginPath();
-        ctx.ellipse(0, bottom - offset, r - .1, r * cakeTilt, 0, 0, Math.PI);
-        ctx.stroke();
-      }
+  }
+
+  drawTierIcing({ r, top, scallops }, tier, angle) {
+    const ctx = this.ctx;
+    ctx.lineWidth = .8;
+    const icing = ctx.createLinearGradient(0, top - 10, 0, top + r * cakeTilt + 22);
+    icing.addColorStop(0, '#f1e7f8b8');
+    icing.addColorStop(.49, '#dbcaedb0');
+    icing.addColorStop(1, '#9a7db69d');
+    ctx.beginPath();
+    ctx.ellipse(0, top, r, r * cakeTilt, 0, Math.PI, 0, true);
+    const cosPhase = Math.cos(angle * scallops), sinPhase = Math.sin(angle * scallops);
+    for (const point of this.icingOutlines[tier]) {
+      const wave = point.cosWave * cosPhase + point.sinWave * sinPhase;
+      const depth = 7 + 16 * Math.max(0, .5 + .5 * wave) ** 2.2;
+      ctx.lineTo(point.x, point.y + depth * point.taper);
     }
+    ctx.closePath();
+    ctx.fillStyle = icing;
+    ctx.fill();
+    ctx.strokeStyle = '#f7e5c5a1';
+    ctx.stroke();
 
+  }
+
+  drawTierTop({ r, top, bottom }) {
+    const ctx = this.ctx;
+    ctx.lineWidth = .8;
+    const frosting = ctx.createLinearGradient(0, top - r * cakeTilt, 0, top + r * cakeTilt);
+    frosting.addColorStop(0, '#65467d8f');
+    frosting.addColorStop(.50, '#b496cbb3');
+    frosting.addColorStop(1, '#e8d8f3df');
+    ctx.beginPath();
+    ctx.ellipse(0, top, r, r * cakeTilt, 0, 0, Math.PI * 2);
+    ctx.fillStyle = frosting;
+    ctx.fill();
+    ctx.strokeStyle = '#f8e9cfd0';
+    ctx.stroke();
+    ctx.strokeStyle = '#e8c8907a';
+    for (const offset of [7, 13]) {
+      ctx.beginPath();
+      ctx.ellipse(0, bottom - offset, r - .1, r * cakeTilt, 0, 0, Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  drawCakeCandle() {
+    const ctx = this.ctx;
+    ctx.lineWidth = .8;
     const candle = ctx.createLinearGradient(-5, 0, 5, 0);
     candle.addColorStop(0, '#dbab68d0');
     candle.addColorStop(.45, '#f7e5c7e8');
@@ -569,7 +786,6 @@ class CakeShow {
     ctx.moveTo(0, -142);
     ctx.lineTo(.7, -148);
     ctx.stroke();
-    ctx.globalAlpha = 1;
   }
 
   drawWishWind(x, y, scale, elapsed) {
@@ -619,12 +835,7 @@ class CakeShow {
     const lightY = y - height;
     const reach = r * (1.7 + 1.5 * strength);
     ctx.globalAlpha = strength * glow;
-    const light = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, reach);
-    light.addColorStop(0, '#ecd0a1cb');
-    light.addColorStop(.34, '#e5c0816a');
-    light.addColorStop(1, '#e2b86f00');
-    ctx.fillStyle = light;
-    ctx.fillRect(lightX - reach, lightY - reach, reach * 2, reach * 2);
+    if (this.flameGlow) ctx.drawImage(this.flameGlow, lightX - reach, lightY - reach, reach * 2, reach * 2);
     const flame = ctx.createLinearGradient(x, y, x + bend, y - height * 1.7);
     flame.addColorStop(0, '#e5c07f');
     flame.addColorStop(.55, '#f6e2c0');
@@ -660,12 +871,12 @@ class CakeShow {
     ctx.globalAlpha = 1;
   }
 
-  drawWishMeteor(originX, originY, scale, elapsed) {
+  drawWishMeteor(originX, originY, scale, elapsed, scrollOffset) {
     const progress = limit((elapsed - wishMeteorAt) / wishFlightDuration);
     if (progress === 0 || progress === 1) return;
     const ctx = this.ctx;
     const range = Math.min(177 * scale, this.width - originX - 17);
-    const rise = Math.min(111 * scale, originY - 21);
+    const rise = Math.min(111 * scale, originY - scrollOffset - 21);
     const position = amount => [
       originX + range * amount,
       originY - rise * Math.sin(amount * Math.PI * .67) + Math.sin(amount * Math.PI * 2) * 11 * scale
@@ -732,7 +943,7 @@ class NightCity {
     this.render = this.render.bind(this);
   }
 
-  resize() {
+  *prepareSize() {
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
     const random = seeded(18507);
@@ -755,11 +966,15 @@ class NightCity {
     if (this.ctx) {
       resizeCanvas(this.canvas, this.ctx, this.width, this.height);
       this.rowHeight = Math.ceil(this.height * .30 + 30);
+      yield;
       this.paintSky();
-      this.layers.forEach((_, index) => this.paintRow(index));
+      for (let index = 0; index < this.layers.length; index++) {
+        yield;
+        this.paintRow(index);
+      }
       this.foregroundDirty = false;
     }
-    this.draw(this.progress);
+
   }
 
   paintRow(index) {

@@ -192,19 +192,19 @@
   transform: rotate(-26deg) scaleY(.85);
   box-shadow: inset 0 0 0 11px #cdd5dd09, 0 0 0 18px #bfcedc0d;
   background:
-    radial-gradient(circle at 14% 23%, #f9ebd4 0 1px, transparent 3px),
-    radial-gradient(circle at 78% 10%, #f7e4c4 0 1px, transparent 3px),
-    radial-gradient(circle at 87% 31%, #edd3a7 0 2px, transparent 4px),
-    radial-gradient(circle at 19% 68%, #c9d7e5 0 1px, transparent 3px);
+    radial-gradient(circle, #f9ebd4 0 1px, transparent 3px) calc(14% - 2.880px) calc(23% - 2.160px) / 8px 8px no-repeat,
+    radial-gradient(circle, #f7e4c4 0 1px, transparent 3px) calc(78% + 2.240px) calc(10% - 3.200px) / 8px 8px no-repeat,
+    radial-gradient(circle, #edd3a7 0 2px, transparent 4px) calc(87% + 3.700px) calc(31% - 1.900px) / 10px 10px no-repeat,
+    radial-gradient(circle, #c9d7e5 0 1px, transparent 3px) calc(19% - 2.480px) calc(68% + 1.440px) / 8px 8px no-repeat;
 }
 [data-machine-light="stars"] .machine-halo::after {
   border-color: #c1d8f082;
   opacity: 1;
   background:
-    radial-gradient(circle at 12% 36%, #cde0f3 0 1px, #95bde581 2px, transparent 7px),
-    radial-gradient(circle at 78% 12%, #cde0f3 0 2px, #95bde573 3px, transparent 8px),
-    radial-gradient(circle at 87% 63%, #f7e4c3 0 1px, #f3d8a891 2px, transparent 7px),
-    radial-gradient(circle at 28% 82%, #cde0f3 0 1px, #95bde573 2px, transparent 6px),
+    radial-gradient(circle, #cde0f3 0 1px, #95bde581 2px, transparent 7px) calc(12% - 6.080px) calc(36% - 2.240px) / 16px 16px no-repeat,
+    radial-gradient(circle, #cde0f3 0 2px, #95bde573 3px, transparent 8px) calc(78% + 5.040px) calc(12% - 6.840px) / 18px 18px no-repeat,
+    radial-gradient(circle, #f7e4c3 0 1px, #f3d8a891 2px, transparent 7px) calc(87% + 5.920px) calc(63% + 2.080px) / 16px 16px no-repeat,
+    radial-gradient(circle, #cde0f3 0 1px, #95bde573 2px, transparent 6px) calc(28% - 3.080px) calc(82% + 4.480px) / 14px 14px no-repeat,
     radial-gradient(circle, #d0e2f363 0 .8px, transparent 2px) 7px 9px / 43px 47px;
   mask-image: radial-gradient(ellipse, transparent 30%, #000 52%, #000 71%, transparent 84%);
 }
@@ -620,13 +620,13 @@
   border-radius: 3px;
   opacity: .4;
   background:
-    radial-gradient(circle at 9% 22%, var(--paper-foil) 0 1px, transparent 2px),
-    radial-gradient(circle at 24% 17%, var(--paper-foil) 0 1px, transparent 2.5px),
-    radial-gradient(circle at 36% 26%, var(--paper-foil) 0 1px, transparent 1.8px),
-    radial-gradient(circle at 92% 31%, var(--paper-foil) 0 1px, transparent 2px),
-    radial-gradient(circle at 86% 73%, var(--paper-foil) 0 1px, transparent 2px),
-    radial-gradient(circle at 77% 82%, var(--paper-foil) 0 1px, transparent 2px),
-    radial-gradient(circle at 89% 89%, var(--paper-foil) 0 1.5px, transparent 2.5px);
+    radial-gradient(circle, var(--paper-foil) 0 1px, transparent 2px) calc(9% - 2.460px) calc(22% - 1.680px) / 6px 6px no-repeat,
+    radial-gradient(circle, var(--paper-foil) 0 1px, transparent 2.5px) calc(24% - 1.820px) calc(17% - 2.310px) / 7px 7px no-repeat,
+    radial-gradient(circle, var(--paper-foil) 0 1px, transparent 1.8px) calc(36% - 0.784px) calc(26% - 1.344px) / 5.6px 5.6px no-repeat,
+    radial-gradient(circle, var(--paper-foil) 0 1px, transparent 2px) calc(92% + 2.520px) calc(31% - 1.140px) / 6px 6px no-repeat,
+    radial-gradient(circle, var(--paper-foil) 0 1px, transparent 2px) calc(86% + 2.160px) calc(73% + 1.380px) / 6px 6px no-repeat,
+    radial-gradient(circle, var(--paper-foil) 0 1px, transparent 2px) calc(77% + 1.620px) calc(82% + 1.920px) / 6px 6px no-repeat,
+    radial-gradient(circle, var(--paper-foil) 0 1.5px, transparent 2.5px) calc(89% + 2.730px) calc(89% + 2.730px) / 7px 7px no-repeat;
 }
 .capsule-paper-back { transform: rotateY(180deg); }
 .capsule-paper-back .capsule-paper-stamp { opacity: .43; }

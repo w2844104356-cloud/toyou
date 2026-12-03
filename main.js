@@ -12,16 +12,45 @@ const wishButton = byId('make-wish');
 const candleButton = byId('candle-wish');
 const wishStatus = byId('wish-status');
 const candleHint = byId('candle-hint');
+let introLayerTimer;
+let introInputLocked = false;
+const keepIntroPosition = () => {
+  if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+};
+const stopIntroScroll = event => {
+  if (!event.ctrlKey && (event.touches?.length ?? 1) === 1) event.preventDefault();
+};
+const introScrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+function setIntroInputLocked(locked) {
+  if (introInputLocked === locked) return;
+  introInputLocked = locked;
+  if (locked) {
+    window.addEventListener('wheel', stopIntroScroll, { passive: false });
+    window.addEventListener('scroll', keepIntroPosition, { passive: true });
+    intro.addEventListener('touchmove', stopIntroScroll, { passive: false });
+    keepIntroPosition();
+  } else {
+    window.removeEventListener('wheel', stopIntroScroll);
+    window.removeEventListener('scroll', keepIntroPosition);
+    intro.removeEventListener('touchmove', stopIntroScroll);
+  }
+}
+window.addEventListener('keydown', event => {
+  if (introInputLocked && (introScrollKeys.has(event.key) ||
+      (event.code === 'Space' && !event.target.closest('button')))) event.preventDefault();
+});
 hero.classList.toggle('hero-no-canvas', !cake.ctx);
 
 byId('recipient').textContent = birthdayText.name ? `${birthdayText.name}，` : '';
 byId('greeting').textContent = birthdayText.greeting;
 
 function endIntro() {
+  setIntroInputLocked(false);
   document.body.classList.remove('intro-active');
   introControls.forEach(item => { item.inert = false; });
   if (intro.contains(document.activeElement)) byId('birthday-title').focus({ preventScroll: true });
   intro.hidden = true;
+  introLayerTimer = setTimeout(() => document.body.classList.remove('intro-layered'), 900);
 }
 
 function playIntro() {
@@ -29,7 +58,9 @@ function playIntro() {
   intro.hidden = false;
   intro.classList.remove('is-opening');
   intro.classList.toggle('no-canvas', !cake.ctx);
-  document.body.classList.add('intro-active');
+  clearTimeout(introLayerTimer);
+  document.body.classList.add('intro-active', 'intro-layered');
+  setIntroInputLocked(true);
   introControls.forEach(item => { item.inert = true; });
   byId('skip-intro').focus({ preventScroll: true });
   cake.startIntro(() => intro.classList.add('is-opening'), endIntro);
@@ -162,9 +193,32 @@ fireworksButton.addEventListener('click', () => {
 
 const night = byId('night');
 let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
-let cityNeedsResize = true;
+let cityNeedsResize = true, cityWasVisible = false;
 let album, albumOpening, albumVisible;
 let sceneTransitionActive = false;
+let cityIdlePending = false;
+let cityPreparation;
+
+function prepareCityStep() {
+  cityPreparation ??= city.prepareSize();
+  if (cityPreparation.next().done) {
+    cityPreparation = null;
+    cityNeedsResize = false;
+  }
+}
+
+function prepareUpcomingCity() {
+  if (activeScene < 2 || activeScene > 3 || !cityNeedsResize || cityIdlePending || sceneTransitionActive) return;
+  cityIdlePending = true;
+  const prepare = () => {
+    cityIdlePending = false;
+    if (activeScene < 2 || activeScene > 3 || !cityNeedsResize || sceneTransitionActive || document.hidden) return;
+    prepareCityStep();
+    prepareUpcomingCity();
+  };
+  if ('requestIdleCallback' in window) window.requestIdleCallback(prepare);
+  else window.setTimeout(prepare, 32);
+}
 
 function updateAlbum(visible) {
   albumVisible = visible;
@@ -176,7 +230,7 @@ function updateAlbum(visible) {
   const status = byId('album-status');
   status.textContent = '正在打开贺卡空间…';
   status.hidden = false;
-  albumOpening = import('./album/card-space.js?v=16')
+  albumOpening = import('./album/card-space.js?v=17')
     .then(({ openAlbum }) => {
       album = openAlbum(byId('wishes'), birthdayText.cards);
       album.setTransitioning?.(sceneTransitionActive);
@@ -206,20 +260,23 @@ function updateScenes() {
   const heroWasVisible = cake.visible;
   cake.visible = isVisible(0);
   if (cake.visible) cake.wake();
-  else if (heroWasVisible) cake.ctx?.clearRect(0, 0, cake.width, cake.height);
+  else if (heroWasVisible) {
+    cake.ctx?.clearRect(0, 0, cake.width, cake.height);
+    cake.particleRenderer?.clear();
+  }
   updateAlbum(isVisible(1));
   capsuleMachine.setVisible(isVisible(2));
   partyRoom.setVisible(isVisible(3));
 
   if (isVisible(4) || isVisible(5)) {
-    if (cityNeedsResize) {
-      city.resize();
-      cityNeedsResize = false;
-    }
+    const firstDraw = !cityWasVisible || cityNeedsResize;
+    while (cityNeedsResize) prepareCityStep();
     const height = night.getBoundingClientRect().height - screen;
     const next = smooth(-positions[4].top / Math.max(1, height));
-    if (Math.abs(cityProgress - next) > .001) { cityProgress = next; city.draw(next); }
+    if (firstDraw || Math.abs(cityProgress - next) > .001) { cityProgress = next; city.draw(next); }
   }
+  cityWasVisible = isVisible(4) || isVisible(5);
+  prepareUpcomingCity();
   if (!isVisible(5)) fireworks.finish(false);
 }
 
@@ -230,6 +287,7 @@ function onScroll() {
 function onResize() {
   paintStars(starCanvas);
   cake.resize();
+  cityPreparation = null;
   cityNeedsResize = true;
   if (fireworks.busy) fireworks.resize();
   onScroll();
@@ -248,10 +306,36 @@ document.addEventListener('visibilitychange', () => {
 });
 onResize();
 installSceneTransitions(scenes, byId('scene-veil'), section => {
-  if (section.id === 'wishes') return updateAlbum(true);
+  if (scrollFrame) cancelAnimationFrame(scrollFrame);
+  updateScenes();
+  if (section.id === 'wishes') {
+    return Promise.resolve(updateAlbum(true)).then(() => album?.prepareFirstFrame?.());
+  }
 }, active => {
   sceneTransitionActive = active;
+  cake.pageTurning = active;
+  if (!active && cake.visible) cake.wake();
   album?.setTransitioning?.(active);
+  if (!active) prepareUpcomingCity();
 });
 if (!location.hash || location.hash === '#birthday') playIntro();
 else { intro.hidden = true; document.body.classList.remove('intro-active'); }
+
+// Opt-in local diagnostics. Play from the final settled digit.
+if (new URLSearchParams(location.search).get('cake-debug') === '1') {
+  const button = document.createElement('button');
+  button.id = 'cake-debug';
+  button.type = 'button';
+  button.className = 'cake-debug';
+  button.textContent = '测试蛋糕转换';
+  button.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    cake.visible = true;
+    playIntro();
+    cake.displayed = 1;
+    cake.number.textContent = '1';
+    cake.drawNumber(1);
+    cake.reveal();
+  });
+  document.body.append(button);
+}

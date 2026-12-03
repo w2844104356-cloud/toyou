@@ -54,6 +54,21 @@ function paintFrame(ctx, width, height, frame) {
   ctx.setLineDash([]);
 }
 
+import { covers } from './cover-index.js';
+
+async function loadThumbnail(card) {
+  const filename = covers.get(JSON.stringify([card.title, card.paper, card.width, card.height]));
+  if (filename) {
+    try {
+      const response = await fetch(new URL('./covers/' + filename, import.meta.url));
+      if (response.ok && response.headers.get('Content-Type')?.includes('image/webp')) return await response.blob();
+    } catch {
+      // The dynamic renderer also supports local previews and custom greetings.
+    }
+  }
+  return thumbnail(card);
+}
+
 function thumbnail(card) {
   const canvas = document.createElement('canvas');
   const { width, height } = card;
@@ -106,7 +121,7 @@ export function makeBirthdayCards(entries) {
       title, text,
       width: 504, height: 420, ratio: 1.2,
       paper: paperStyles[index % paperStyles.length],
-      getThumbnail() { return image ??= thumbnail(card); }
+      getThumbnail() { return image ??= loadThumbnail(card); }
     };
     return card;
   });

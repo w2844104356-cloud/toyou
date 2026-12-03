@@ -14,6 +14,23 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   const scrollInstantly = top => window.scrollTo({ top, behavior: 'instant' });
   const afterPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
+  // On first entry a new scene may miss its first compositor deadline.
+  // Give it a short, bounded opportunity to present before uncovering it.
+  const presented = new WeakSet();
+  const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  async function waitForDestination(section) {
+    if (presented.has(section)) return afterPaint();
+    const deadline = performance.now() + 160;
+    let previous = await nextFrame();
+    let stable = 0;
+    do {
+      const now = await nextFrame();
+      stable = now - previous <= 36 ? stable + 1 : 0;
+      previous = now;
+    } while (stable < 2 && previous < deadline);
+    presented.add(section);
+  }
+
   function currentScene() {
     const middle = screenHeight() / 2;
     return scenes.findIndex(scene => {
@@ -44,7 +61,9 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     try {
       setTransitioning(true);
       await afterPaint();
-      await veil.animate([{ opacity: 0 }, { opacity: 1 }], {
+      // Keep the destination eligible for rasterization beneath the cover.
+      const covered = .998;
+      await veil.animate([{ opacity: 0 }, { opacity: covered }], {
         duration: 245, easing: 'ease-in-out', fill: 'forwards'
       }).finished;
 
@@ -58,9 +77,9 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
       if (ready) {
         await Promise.race([ready, new Promise(resolve => window.setTimeout(resolve, 650))]);
       }
-      await afterPaint();
+      await waitForDestination(section);
 
-      await veil.animate([{ opacity: 1 }, { opacity: 0 }], {
+      await veil.animate([{ opacity: covered }, { opacity: 0 }], {
         duration: 370, easing: 'cubic-bezier(.22,.7,.38,1)', fill: 'forwards'
       }).finished;
     } finally {

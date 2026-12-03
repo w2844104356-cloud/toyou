@@ -1,8 +1,8 @@
-import { SpatialWorld } from './engine/world.js?v=20261128-restored';
+import { SpatialWorld } from './engine/world.js?v=20261203';
 import { MouseCamera } from './engine/mouse.js?v=20261126-mobile';
 import { MemoryTour, timelineOverview } from './engine/flow.js?v=20261128-overview';
 import { finiteSlot } from './engine/spatial.js?v=20261019-library2';
-import { makeBirthdayCards, usePaper } from './card-paper.js?v=5';
+import { makeBirthdayCards, usePaper } from './card-paper.js?v=6';
 
 export function openAlbum(section, greetings) {
   const byId = id => document.getElementById(id);
@@ -234,6 +234,18 @@ export function openAlbum(section, greetings) {
   });
 
   return {
+    async prepareFirstFrame() {
+      if (!world || !transitioning || !visible || world.renderer.info.render.calls) return;
+      // Request the normal visible textures while the navigation veil covers the canvas.
+      const now = performance.now();
+      world.update(1 / 60, now);
+      const deadline = now + 250;
+      while (world && transitioning && visible && world.cache.pending.size &&
+             !world.cache.entries.size && performance.now() < deadline && !document.hidden) {
+        await new Promise(resolve => setTimeout(resolve, 16));
+      }
+      if (world && transitioning && visible) world.update(1 / 60, performance.now());
+    },
     setTransitioning(value) {
       transitioning = value;
       cancelAnimationFrame(frame);
