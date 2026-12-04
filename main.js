@@ -46,27 +46,35 @@ byId('greeting').textContent = birthdayText.greeting;
 
 function endIntro() {
   setIntroInputLocked(false);
-  document.body.classList.remove('intro-active');
   introControls.forEach(item => { item.inert = false; });
   if (intro.contains(document.activeElement)) byId('birthday-title').focus({ preventScroll: true });
-  intro.hidden = true;
+  birthdayOpening.release(false);
   introLayerTimer = setTimeout(() => document.body.classList.remove('intro-layered'), 900);
 }
 
-function playIntro() {
+function recoverIntro() {
+  cake.mode = 'cake';
+  cake.visualFailed = true;
+  cake.canvas.hidden = true;
+  cake.particleRenderer?.disable();
+  endIntro();
+}
+
+function playIntro(restart = true) {
   setWishState('ready');
-  intro.hidden = false;
-  intro.classList.remove('is-opening');
-  intro.classList.toggle('no-canvas', !cake.ctx);
   clearTimeout(introLayerTimer);
-  document.body.classList.add('intro-active', 'intro-layered');
+  if (restart) birthdayOpening.start();
+  document.body.classList.add('intro-layered');
   setIntroInputLocked(true);
   introControls.forEach(item => { item.inert = true; });
   byId('skip-intro').focus({ preventScroll: true });
-  cake.startIntro(() => intro.classList.add('is-opening'), endIntro);
+  birthdayOpening.attach(() => cake.reveal(), recoverIntro);
+  cake.canvas.hidden = false;
+  hero.classList.toggle('hero-no-canvas', !cake.ctx);
+  try { cake.startIntro(() => intro.classList.add('is-opening'), endIntro); }
+  catch (error) { cake.failOpeningVisual(error); }
 }
 
-byId('skip-intro').addEventListener('click', () => cake.reveal());
 byId('replay').addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: 'instant' });
   cake.visible = true;
@@ -194,7 +202,22 @@ fireworksButton.addEventListener('click', () => {
 const night = byId('night');
 let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
 let cityNeedsResize = true, cityWasVisible = false;
-let album, albumOpening, albumVisible;
+let album, albumVisible;
+let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline;
+let albumInitScheduled = false;
+let portalImage;
+const basicCards = byId('album-basic');
+const albumNotice = byId('album-loading');
+const albumRetry = byId('album-retry');
+const albumSection = byId('wishes');
+const basicTrack = basicCards.querySelector('.album-basic-track');
+const albumGesture = byId('album-gesture');
+const albumLog = [];
+const logAlbum = (phase, error) => {
+  albumLog.push({ phase, ms: Math.round(performance.now()), ...(error ? { error: String(error) } : {}) });
+  performance.mark('album:' + phase);
+};
+window.birthdayAlbumDiagnostics = () => albumLog.slice();
 let sceneTransitionActive = false;
 let cityIdlePending = false;
 let cityPreparation;
@@ -208,40 +231,144 @@ function prepareCityStep() {
 }
 
 function prepareUpcomingCity() {
-  if (activeScene < 2 || activeScene > 3 || !cityNeedsResize || cityIdlePending || sceneTransitionActive) return;
+  const nearCity = () => (activeScene >= 1 && activeScene <= 3) || cityWasVisible;
+  if (!nearCity() || !cityNeedsResize || cityIdlePending || sceneTransitionActive) return;
   cityIdlePending = true;
   const prepare = () => {
     cityIdlePending = false;
-    if (activeScene < 2 || activeScene > 3 || !cityNeedsResize || sceneTransitionActive || document.hidden) return;
+    if (!nearCity() || !cityNeedsResize || sceneTransitionActive || document.hidden) return;
     prepareCityStep();
+    if (!cityNeedsResize && cityWasVisible) city.draw(cityProgress);
     prepareUpcomingCity();
   };
   if ('requestIdleCallback' in window) window.requestIdleCallback(prepare);
   else window.setTimeout(prepare, 32);
 }
 
-function updateAlbum(visible) {
-  albumVisible = visible;
-  if (album) {
-    album.setVisible(visible);
-    return;
-  }
-  if (!visible || albumOpening) return albumOpening;
-  const status = byId('album-status');
-  status.textContent = '正在打开贺卡空间…';
-  status.hidden = false;
-  albumOpening = import('./album/card-space.js?v=17')
-    .then(({ openAlbum }) => {
-      album = openAlbum(byId('wishes'), birthdayText.cards);
-      album.setTransitioning?.(sceneTransitionActive);
-      album.setVisible(albumVisible);
-    })
-    .catch(() => {
-      status.textContent = '贺卡空间加载失败，刷新页面后可以重试。';
-      albumOpening = null;
-    });
-  return albumOpening;
+function setAlbumNotice(message, retry = false) {
+  byId('album-status').textContent = message;
+  albumNotice.hidden = !message;
+  albumRetry.hidden = !retry;
 }
+
+function resetAlbumSurface() {
+  albumSection.classList.remove('album-3d-ready');
+  basicCards.hidden = false;
+  albumGesture.textContent = '左右滑动 · 点开贺卡阅读';
+}
+
+function failAlbum(attempt, phase, error) {
+  if (attempt !== albumAttempt) return;
+  clearTimeout(albumDeadline);
+  albumAttempt++;
+  albumState = 'fallback';
+  album?.dispose();
+  album = null;
+  resetAlbumSurface();
+  logAlbum(phase, error);
+  setAlbumNotice('三维空间暂不可用，贺卡可继续阅读。', true);
+}
+
+function showAlbumWhenIdle(attempt) {
+  if (attempt !== albumAttempt || albumState !== 'painted' || sceneTransitionActive || !albumVisible) return;
+  if (basicCards.querySelector('details[open]') || basicCards.contains(document.activeElement)) return;
+  albumState = 'ready';
+  albumSection.classList.add('album-3d-ready');
+  album.showControls();
+  basicCards.hidden = true;
+  setAlbumNotice('');
+  logAlbum('3d-visible');
+}
+
+function scheduleAlbumInit() {
+  if (!albumVisible || sceneTransitionActive || albumState !== 'downloaded' || albumInitScheduled) return;
+  albumInitScheduled = true;
+  // Paint the usable cards first. Construction never runs on the scroll/veil callback.
+  const init = () => {
+    albumInitScheduled = false;
+    if (!albumVisible || sceneTransitionActive || albumState !== 'downloaded' || document.hidden) return;
+    const attempt = albumAttempt;
+    albumState = 'rendering';
+    logAlbum('webgl-start');
+    try {
+      album = albumModule.openAlbum(albumSection, birthdayText.cards, {
+        onReady() {
+          if (attempt !== albumAttempt) return;
+          clearTimeout(albumDeadline);
+          albumState = 'painted';
+          logAlbum('first-textured-frame');
+          showAlbumWhenIdle(attempt);
+        },
+        onFailure: error => failAlbum(attempt, 'webgl-failure', error)
+      });
+      album.setVisible(albumVisible);
+      logAlbum('webgl-initialized');
+    } catch (error) {
+      failAlbum(attempt, 'webgl-failure', error);
+    }
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(init, { timeout: 900 });
+  else requestAnimationFrame(() => requestAnimationFrame(init));
+}
+
+function startAlbumUpgrade(retry = false) {
+  const attempt = ++albumAttempt;
+  albumState = 'downloading';
+  logAlbum('module-start');
+  setAlbumNotice('可先阅读。三维空间正在准备…');
+  albumDeadline = setTimeout(() => failAlbum(attempt, 'deadline', '3D 未在 4 秒内画出贺卡'), 4000);
+  const url = './album/card-space.js?v=19' + (retry ? '&retry=' + attempt : '');
+  import(url).then(module => {
+    if (attempt !== albumAttempt) return;
+    albumModule = module;
+    albumState = 'downloaded';
+    logAlbum('module-ready');
+    scheduleAlbumInit();
+  }).catch(error => failAlbum(attempt, 'module-failure', error));
+}
+
+function updateAlbum(visible) {
+  const wasVisible = albumVisible;
+  albumVisible = visible;
+  if (visible && !wasVisible) logAlbum('readable-cards');
+  album?.setVisible(visible);
+  if (!visible || sceneTransitionActive || document.hidden) return;
+  if (!portalImage) {
+    portalImage = new Image();
+    portalImage.fetchPriority = 'low';
+    portalImage.src = './assets/scene-portal.webp';
+  }
+  if (albumState === 'idle') startAlbumUpgrade();
+  if (albumState === 'downloaded') scheduleAlbumInit();
+  if (albumState === 'painted') showAlbumWhenIdle(albumAttempt);
+}
+
+albumRetry.addEventListener('click', () => startAlbumUpgrade(true));
+basicCards.addEventListener('toggle', () => showAlbumWhenIdle(albumAttempt), true);
+basicCards.addEventListener('focusout', () => queueMicrotask(() => showAlbumWhenIdle(albumAttempt)));
+
+let basicDrag;
+let ignoreBasicClick = false;
+basicTrack.addEventListener('pointerdown', event => {
+  if (event.pointerType !== 'mouse' || event.button !== 0) return;
+  ignoreBasicClick = false;
+  basicDrag = { x: event.clientX, left: basicTrack.scrollLeft };
+});
+basicTrack.addEventListener('pointermove', event => {
+  if (!basicDrag || !event.buttons) return;
+  const dx = event.clientX - basicDrag.x;
+  if (Math.abs(dx) < 6 && !ignoreBasicClick) return;
+  ignoreBasicClick = true;
+  basicTrack.setPointerCapture(event.pointerId);
+  basicTrack.scrollLeft = basicDrag.left - dx;
+});
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  basicTrack.addEventListener(event, () => { basicDrag = null; });
+}
+basicTrack.addEventListener('click', event => {
+  if (ignoreBasicClick && event.detail) event.preventDefault();
+  ignoreBasicClick = false;
+}, true);
 
 function updateScenes() {
   scrollFrame = 0;
@@ -269,11 +396,10 @@ function updateScenes() {
   partyRoom.setVisible(isVisible(3));
 
   if (isVisible(4) || isVisible(5)) {
-    const firstDraw = !cityWasVisible || cityNeedsResize;
-    while (cityNeedsResize) prepareCityStep();
     const height = night.getBoundingClientRect().height - screen;
     const next = smooth(-positions[4].top / Math.max(1, height));
-    if (firstDraw || Math.abs(cityProgress - next) > .001) { cityProgress = next; city.draw(next); }
+    if (!cityNeedsResize && (!cityWasVisible || Math.abs(cityProgress - next) > .001)) city.draw(next);
+    cityProgress = next;
   }
   cityWasVisible = isVisible(4) || isVisible(5);
   prepareUpcomingCity();
@@ -308,18 +434,17 @@ onResize();
 installSceneTransitions(scenes, byId('scene-veil'), section => {
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
   updateScenes();
-  if (section.id === 'wishes') {
-    return Promise.resolve(updateAlbum(true)).then(() => album?.prepareFirstFrame?.());
-  }
 }, active => {
   sceneTransitionActive = active;
   cake.pageTurning = active;
   if (!active && cake.visible) cake.wake();
   album?.setTransitioning?.(active);
-  if (!active) prepareUpcomingCity();
+  if (!active) {
+    updateAlbum(albumVisible);
+    prepareUpcomingCity();
+  }
 });
-if (!location.hash || location.hash === '#birthday') playIntro();
-else { intro.hidden = true; document.body.classList.remove('intro-active'); }
+if (birthdayOpening.active) playIntro(false);
 
 // Opt-in local diagnostics. Play from the final settled digit.
 if (new URLSearchParams(location.search).get('cake-debug') === '1') {
@@ -335,7 +460,7 @@ if (new URLSearchParams(location.search).get('cake-debug') === '1') {
     cake.displayed = 1;
     cake.number.textContent = '1';
     cake.drawNumber(1);
-    cake.reveal();
+    birthdayOpening.finish();
   });
   document.body.append(button);
 }

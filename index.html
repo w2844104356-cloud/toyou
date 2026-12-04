@@ -6,21 +6,21 @@
   <meta name="theme-color" content="#100d1b">
   <meta name="description" content="从一颗星开始，往下走，还有好多生日祝福。">
   <title>今天，为你闪耀 · 生日快乐</title>
-  <link rel="stylesheet" href="style.css?v=24">
-  <link rel="stylesheet" href="album/album.css?v=9">
+  <link rel="stylesheet" href="style.css?v=27">
+  <link rel="stylesheet" href="album/album.css?v=10">
+  <link rel="preload" href="assets/scene-veil.webp" as="image" fetchpriority="low">
   <link rel="stylesheet" href="capsules.css?v=12">
   <link rel="stylesheet" href="party-room.css?v=14">
   <noscript><style>.intro-scrim{display:none}.intro-active{overflow:auto!important}.intro-active .hero-copy,.intro-active .hero-feature,.intro-active .hero-actions,.intro-active .next-link{opacity:1!important;transform:none!important}.wish-trigger,.cake-hint{display:none!important}</style></noscript>
   <script src="config.js?v=9" defer></script>
-  <script src="cake-artwork.js?v=1" defer></script>
-  <script src="cake-particles.js?v=3" defer></script>
-  <script src="effects.js?v=32" defer></script>
-  <script src="scene-transition.js?v=15" defer></script>
+  <script src="cake-artwork.js?v=1" async></script>
+  <script src="cake-particles.js?v=3" async></script>
+  <script src="effects.js?v=34" defer></script>
+  <script src="scene-transition.js?v=16" defer></script>
   <script src="capsules.js?v=12" defer></script>
   <script src="party-play.js?v=4" defer></script>
   <script src="party-room.js?v=16" defer></script>
-  <script src="main.js?v=28" defer></script>
-  <link rel="modulepreload" href="album/card-space.js?v=17" fetchpriority="low">
+  <script src="main.js?v=31" defer></script>
 </head>
 <body class="intro-active">
   <canvas class="stars" id="stars" aria-hidden="true"></canvas>
@@ -47,6 +47,7 @@
         </div>
         <figure class="hero-feature" aria-label="星尘粒子蛋糕">
           <div class="cake-stage" id="cake-stage">
+            <div class="cake-static" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
             <div class="cake-orbital" aria-hidden="true"></div>
             <div class="cake-horizon" aria-hidden="true"></div>
             <span class="cake-star cake-star-one" aria-hidden="true">✦</span>
@@ -68,10 +69,38 @@
       <div class="album-stage" id="album-stage" aria-label="三维生日贺卡空间"></div>
       <div class="album-intro">
         <h2 id="wishes-title" tabindex="-1">星海里的贺卡</h2>
-        <p class="album-gesture" id="album-gesture">拖动探索 · 滚轮前后移动 · 点击阅读</p>
+        <p class="album-gesture" id="album-gesture">左右滑动 · 点开贺卡阅读</p>
         <button class="album-index" id="album-index" type="button" hidden>查看全部贺卡</button>
       </div>
-      <p class="album-status" id="album-status" role="status" hidden></p>
+      <div class="album-basic" id="album-basic" aria-label="生日贺卡">
+        <div class="album-basic-track" tabindex="0" aria-label="左右滑动浏览贺卡">
+          <details class="album-basic-card"><summary><span aria-hidden="true">✦</span><strong>好事发生</strong><small>生日快乐</small></summary><p>愿你在新的一岁，有期待已久的好消息，也有突然降临的小开心。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☾</span><strong>今天偏爱你</strong><small>生日快乐</small></summary><p>宇宙来信：今天可以多吃一块蛋糕，所有烦心事明天再处理。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">◇</span><strong>去想去的地方</strong><small>生日快乐</small></summary><p>愿想去的地方都有机会抵达，路上还有几次意料之外的快乐。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✧</span><strong>慢慢来，也很好</strong><small>生日快乐</small></summary><p>愿你做喜欢的事时尽兴，累了就安心休息，醒来还有值得期待的事。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✶</span><strong>好多好多好运</strong><small>生日快乐</small></summary><p>愿你这一岁，遇到的好事比蛋糕上的蜡烛还多。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☉</span><strong>普通日子的礼物</strong><small>生日快乐</small></summary><p>希望你回头看这一岁时，会想起很多个普通却舍不得忘掉的日子。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✦</span><strong>把快乐养大</strong><small>生日快乐</small></summary><p>从一顿好吃的晚饭、一觉自然醒开始。愿这些小快乐慢慢长成大快乐。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☾</span><strong>不赶时间</strong><small>生日快乐</small></summary><p>不用匆忙成为谁。愿你在自己的节奏里，走出自己喜欢的路。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">◇</span><strong>好天气来信</strong><small>生日快乐</small></summary><p>愿你出门时刚好有风，抬头时刚好有月亮，想见的人也刚好有空。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✧</span><strong>大胆一点</strong><small>生日快乐</small></summary><p>愿你有机会去试那个想了很久的点子，也有人陪你庆祝第一次尝试。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✶</span><strong>好好吃饭</strong><small>生日快乐</small></summary><p>愿你常常吃到热乎乎的饭，偶尔还能吃到刚出炉的面包。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☉</span><strong>给睡不醒的早晨</strong><small>生日快乐</small></summary><p>愿闹钟晚一点响，阳光来得刚刚好，新的一天有喜欢的事等着你。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✦</span><strong>勇气备忘录</strong><small>生日快乐</small></summary><p>如果今年有一步走得特别难，记得把那一步也算进自己的了不起。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☾</span><strong>一路都有光</strong><small>生日快乐</small></summary><p>愿你有走夜路也安心的光，有累了想回去的地方。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">◇</span><strong>多笑几次</strong><small>生日快乐</small></summary><p>愿你今年还有很多笑到讲不下去话的时刻，最好每次都有人陪你笑。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✧</span><strong>为自己开心</strong><small>生日快乐</small></summary><p>愿你做成一件小事，也愿意认真夸一夸自己。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✶</span><strong>见面的时候</strong><small>生日快乐</small></summary><p>愿你想念的人都能见到，攒了很久的故事终于有机会当面讲。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☉</span><strong>愿你自由</strong><small>生日快乐</small></summary><p>想热闹的时候有人陪，想独处的时候也能舒服地待一会儿。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✦</span><strong>留一点时间</strong><small>生日快乐</small></summary><p>愿你常有空读几页书，听一首歌，或者单纯望一望窗外。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☾</span><strong>小事顺利</strong><small>生日快乐</small></summary><p>愿排队总能赶上下一轮，回家路上少等几个红灯。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">◇</span><strong>有人懂你</strong><small>生日快乐</small></summary><p>愿你说到一半就有人懂，遇见喜欢的事也有人愿意听你说完。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✧</span><strong>所有的新开始</strong><small>生日快乐</small></summary><p>愿从今天打开的新一岁，比你想象的更有意思。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">✶</span><strong>最轻的一张</strong><small>生日快乐</small></summary><p>把今天的好运放进口袋，等哪个普通的下午，再拿出来一点。</p></details>
+          <details class="album-basic-card"><summary><span aria-hidden="true">☉</span><strong>这是你的今天</strong><small>生日快乐</small></summary><p>生日快乐。愿你在这一年里，越来越喜欢自己的生活。</p></details>
+        </div>
+      </div>
+      <div id="album-loading" class="album-loading" hidden><p id="album-status" role="status"></p><button id="album-retry" type="button" hidden>重试三维空间</button></div>
       <div class="album-dock" id="album-dock" hidden>
         <div class="album-dock-row">
           <nav class="album-layouts" aria-label="贺卡布局">
@@ -346,5 +375,73 @@
   </div>
   <canvas class="cake-canvas" id="cake-canvas" aria-hidden="true"></canvas>
   <div class="scene-veil" id="scene-veil" aria-hidden="true" hidden></div>
+  <script>
+  // The text clock starts with the document. Deferred scripts only enhance it.
+  (() => {
+    const overlay = document.getElementById('intro');
+    const number = document.getElementById('intro-number');
+    const progress = document.getElementById('intro-progress');
+    const duration = 6000;
+    let started = 0, active = false, tickTimer, deadline, watchdog, onExpire, onRecover;
+    const elapsed = () => Math.min(duration, Math.max(0, Date.now() - started));
+    function release(fallback) {
+      active = false;
+      clearInterval(tickTimer);
+      clearTimeout(deadline);
+      clearTimeout(watchdog);
+      overlay.hidden = true;
+      document.body.classList.remove('intro-active');
+      if (fallback) {
+        document.getElementById('birthday').classList.add('hero-no-canvas');
+        if (onRecover) onRecover();
+      }
+    }
+    function finish() {
+      if (!active) return;
+      active = false;
+      clearInterval(tickTimer);
+      clearTimeout(deadline);
+      progress.style.transform = 'scaleX(1)';
+      if (!onExpire) { release(true); return; }
+      // An interrupted graphics callback must not leave the site locked.
+      watchdog = setTimeout(() => release(true), 4000);
+      try { onExpire(); } catch (error) {
+        console.warn('Birthday opening could not animate', error);
+        release(true);
+      }
+    }
+    function tick() {
+      if (!active) return;
+      const gone = elapsed();
+      if (gone >= duration) { finish(); return; }
+      const label = String(5 - Math.floor(gone / 1200));
+      if (number.textContent !== label) number.textContent = label;
+      progress.style.transform = 'scaleX(' + gone / duration + ')';
+    }
+    function start() {
+      clearInterval(tickTimer);
+      clearTimeout(deadline);
+      clearTimeout(watchdog);
+      active = true;
+      started = Date.now();
+      overlay.hidden = false;
+      overlay.classList.remove('is-opening', 'particles-painted');
+      document.body.classList.add('intro-active');
+      tick();
+      tickTimer = setInterval(tick, 100);
+      deadline = setTimeout(tick, duration);
+    }
+    window.birthdayOpening = {
+      start, finish, release, elapsed,
+      get active() { return active; },
+      attach(expire, recover) { onExpire = expire; onRecover = recover; }
+    };
+    document.getElementById('skip-intro').addEventListener('click', finish);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('pageshow', tick);
+    if (!location.hash || location.hash === '#birthday') start();
+    else release(false);
+  })();
+  </script>
 </body>
 </html>

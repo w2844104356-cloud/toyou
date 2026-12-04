@@ -2,16 +2,25 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   const settleDelay = 160;
   const nightStart = scenes.length - 2;
   const openingScenes = scenes.slice(0, nightStart);
-  const localInput = '#album-stage .space-canvas, input, textarea, select, [contenteditable]';
+  const localInput = '#album-stage .space-canvas, .album-basic-track, input, textarea, select, [contenteditable]';
   let running = false;
   let lastWheel = -Infinity;
   let settleTimer;
   let swipe;
+  let gestureFrame = 0, gestureTop;
 
   const screenHeight = () => document.documentElement.clientHeight;
   const canNavigate = () => !document.body.classList.contains('intro-active') && !document.body.classList.contains('card-open');
   const requiresLink = index => scenes[index]?.hasAttribute('data-manual-navigation');
   const scrollInstantly = top => window.scrollTo({ top, behavior: 'instant' });
+  function queueGestureScroll(top) {
+    gestureTop = top;
+    if (!gestureFrame) gestureFrame = requestAnimationFrame(() => {
+      gestureFrame = 0;
+      scrollInstantly(gestureTop);
+    });
+  }
+
   const afterPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
   // On first entry a new scene may miss its first compositor deadline.
@@ -53,6 +62,8 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   async function moveTo(section, { fromLink = false, alignEnd = false, portal = false } = {}) {
     if (running || !canNavigate()) return;
     running = true;
+    cancelAnimationFrame(gestureFrame);
+    gestureFrame = 0;
     window.clearTimeout(settleTimer);
     scrollInstantly(window.scrollY);
     veil.classList.toggle('is-portal', portal);
@@ -63,7 +74,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
       await afterPaint();
       // Keep the destination eligible for rasterization beneath the cover.
       const covered = .998;
-      await veil.animate([{ opacity: 0 }, { opacity: covered }], {
+      if (typeof veil.animate === 'function') await veil.animate([{ opacity: 0 }, { opacity: covered }], {
         duration: 245, easing: 'ease-in-out', fill: 'forwards'
       }).finished;
 
@@ -73,19 +84,17 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
       scrollInstantly(window.scrollY + (alignEnd ? bottom - screenHeight() : top));
       section.querySelector('h1, h2').focus({ preventScroll: true });
 
-      const ready = prepareScene(section);
-      if (ready) {
-        await Promise.race([ready, new Promise(resolve => window.setTimeout(resolve, 650))]);
-      }
+      // Navigation only presents the ready DOM. Optional decoration loads independently.
+      prepareScene(section);
       await waitForDestination(section);
 
-      await veil.animate([{ opacity: covered }, { opacity: 0 }], {
+      if (typeof veil.animate === 'function') await veil.animate([{ opacity: covered }, { opacity: 0 }], {
         duration: 370, easing: 'cubic-bezier(.22,.7,.38,1)', fill: 'forwards'
       }).finished;
     } finally {
       veil.hidden = true;
       veil.classList.remove('is-portal');
-      veil.getAnimations().forEach(animation => animation.cancel());
+      veil.getAnimations?.().forEach(animation => animation.cancel());
       running = false;
       setTransitioning(false);
     }
@@ -150,7 +159,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     if (event.cancelable) event.preventDefault();
     const distance = Math.max(0, swipe.direction * rise);
     if (swipe.remaining > 2) {
-      scrollInstantly(swipe.top + swipe.direction * Math.min(swipe.remaining, distance));
+      queueGestureScroll(swipe.top + swipe.direction * Math.min(swipe.remaining, distance));
     } else if (distance >= 36) {
       const destination = swipe.destination;
       swipe = null;

@@ -163,7 +163,10 @@ class CakeShow {
     this.wishStartedAt = null;
     this.relitAt = null;
     this.yaw = this.yawTarget = 0;
-    this.nextFrame = this.nextFrame.bind(this);
+    this.nextFrame = now => {
+      try { this.renderFrame(now); }
+      catch (error) { this.failOpeningVisual(error); }
+    };
     this.resize();
   }
 
@@ -267,7 +270,8 @@ class CakeShow {
   }
 
   initParticles() {
-    if (!this.ctx || this.particleRenderer || this.forceCanvas) return;
+    if (!this.ctx || this.particleRenderer || this.forceCanvas ||
+        typeof CakeParticleRenderer === 'undefined' || typeof CakeArtwork === 'undefined') return;
     this.constrainedParticles = this.width < 680 && navigator.deviceMemory > 0 &&
       navigator.deviceMemory <= 2 && navigator.hardwareConcurrency <= 4;
     this.stride = this.width < 680 ? (this.constrainedParticles ? 3 : 2) : 1;
@@ -281,35 +285,55 @@ class CakeShow {
     this.cakeInk = null;
     this.onTravel = onTravel;
     this.onReveal = onReveal;
-    this.initParticles();
-    if (this.ctx) {
-      for (let number = 5; number >= 1; number--) this.digit(number);
-      if (!this.preparedSurface && this.width && this.height) {
-        // Exercise the complete cake draw on the actual surface before the clock
-        // starts. Read one pixel to flush deferred Canvas2D work before clearing.
-        this.drawCake(performance.now(), 1);
-        if (!this.particleRenderer?.ready) {
-          this.ctx.getImageData(Math.floor(this.canvas.width / 2), Math.floor(this.canvas.height / 2), 1, 1);
-        }
-        this.preparedSurface = true;
-      }
-      this.ctx.clearRect(0, 0, this.width, this.height);
-      this.cakeInk = null;
-    }
-    this.started = null;
+    this.visualFailed = false;
+    this.particlePrimed = false;
+    if (this.ctx) this.ctx.clearRect(0, 0, this.width, this.height);
     this.displayed = 5;
     this.digitFrame = -1;
     this.stride = this.width < 680 ? (this.constrainedParticles ? 3 : 2) : 1;
     this.paintedNumber = false;
-    this.number.textContent = '5';
-    this.progressBar.style.transform = 'scaleX(0)';
-    this.drawNumber(0);
     this.wake();
+  }
+
+  failOpeningVisual(error) {
+    this.frame = 0;
+    this.visualFailed = true;
+    this.particleRenderer?.disable();
+    this.canvas.hidden = true;
+    document.getElementById('intro').classList.remove('particles-painted');
+    console.warn('Birthday particles unavailable', error);
+    if (this.mode !== 'countdown') {
+      this.mode = 'cake';
+      birthdayOpening.release(true);
+    }
+  }
+
+  scheduleParticleWarmup() {
+    if (birthdayOpening.elapsed() > 3000 || this.particlePrimed || this.particleRenderer || this.forceCanvas ||
+        typeof CakeParticleRenderer === 'undefined' || typeof CakeArtwork === 'undefined' ||
+        typeof requestIdleCallback !== 'function') return;
+    this.particlePrimed = true;
+    requestIdleCallback(deadline => {
+      if (this.mode !== 'countdown' || document.hidden || !birthdayOpening.active ||
+          birthdayOpening.elapsed() > 3000 || deadline.timeRemaining() < 8) {
+        this.particlePrimed = false;
+        return;
+      }
+      try { this.initParticles(); }
+      catch (error) { console.warn('WebGL warmup unavailable', error); }
+      // Keep the previously painted digit until the next normal animation tick.
+      if (this.particleRenderer?.ready) this.paintedNumber = false;
+    });
   }
 
   reveal(now = performance.now()) {
     if (this.mode !== 'countdown') return;
-    if (this.ctx && !this.paintedNumber) this.drawNumber(0);
+    if (!this.ctx || this.visualFailed) {
+      this.mode = 'cake';
+      birthdayOpening.release(true);
+      return;
+    }
+    if (!this.paintedNumber) this.drawNumber(0);
     this.morphDigit = this.displayed;
     this.morphFraction = this.digitFrame;
     this.startX = this.particleRenderer?.ready ? null : this.particleX;
@@ -363,12 +387,12 @@ class CakeShow {
   }
 
   wake() {
-    if (this.frame || document.hidden) return;
+    if (this.frame || document.hidden || this.visualFailed) return;
     const needsIntro = this.mode !== 'cake';
     if (needsIntro || (this.visible && !this.pageTurning)) this.frame = requestAnimationFrame(this.nextFrame);
   }
 
-  nextFrame(now) {
+  renderFrame(now) {
     this.frame = 0;
     if (!this.visible && this.mode === 'cake') {
       this.ctx?.clearRect(0, 0, this.width, this.height);
@@ -377,20 +401,19 @@ class CakeShow {
     }
 
     if (this.mode === 'countdown') {
-      if (this.started === null) this.started = now;
-      const elapsed = Math.max(0, now - this.started);
-      this.progressBar.style.transform = `scaleX(${limit(elapsed / countdownDuration)})`;
-      this.displayed = Math.max(1, 5 - Math.floor(elapsed / digitBeatDuration));
-      const digitLabel = String(this.displayed);
-      if (this.number.textContent !== digitLabel) {
-        this.number.textContent = digitLabel;
-      }
-      const fraction = elapsed >= countdownDuration ? 1 : limit((elapsed % digitBeatDuration) / digitTravelDuration);
-      if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) this.drawNumber(fraction);
+      if (!birthdayOpening.active) return;
+      const elapsed = birthdayOpening.elapsed();
       if (elapsed >= countdownDuration) {
-        this.reveal(now);
+        birthdayOpening.finish();
         return;
       }
+      this.displayed = Math.max(1, 5 - Math.floor(elapsed / digitBeatDuration));
+      const fraction = limit((elapsed % digitBeatDuration) / digitTravelDuration);
+      if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) {
+        this.drawNumber(fraction);
+        if (this.ctx) document.getElementById('intro').classList.add('particles-painted');
+      }
+      if (fraction === 1) this.scheduleParticleWarmup();
     }
     if (this.mode !== 'countdown') {
       if (this.mode === 'morph') {

@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import {SETTINGS as S,chunkSlots,finiteSlot,clamp,dampFactor} from './spatial.js?v=20261019-library2';
-import {TextureCache} from './textures.js?v=20261203';
+import {TextureCache} from './textures.js?v=20261203-p0';
 import {ContinuousSelection} from './selection.js?v=20261019-library2';
 import {ChunkLifetime} from './chunks.js?v=20261019-library2';
 import {easeFlow} from './flow.js?v=20261023-depth1';

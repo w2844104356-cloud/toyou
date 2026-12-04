@@ -1,14 +1,13 @@
-import { SpatialWorld } from './engine/world.js?v=20261203';
+import { SpatialWorld } from './engine/world.js?v=20261203-p0';
 import { MouseCamera } from './engine/mouse.js?v=20261126-mobile';
 import { MemoryTour, timelineOverview } from './engine/flow.js?v=20261128-overview';
 import { finiteSlot } from './engine/spatial.js?v=20261019-library2';
-import { makeBirthdayCards, usePaper } from './card-paper.js?v=6';
+import { makeBirthdayCards, usePaper } from './card-paper.js?v=7';
 
-export function openAlbum(section, greetings) {
+export function openAlbum(section, greetings, { onReady = () => {}, onFailure = () => {} } = {}) {
   const byId = id => document.getElementById(id);
   const cards = makeBirthdayCards(greetings);
   const stage = byId('album-stage');
-  const status = byId('album-status');
   const dock = byId('album-dock');
   const tourPanel = byId('album-tour');
   const options = byId('album-options');
@@ -21,6 +20,7 @@ export function openAlbum(section, greetings) {
   const gestureHint = touchScreen ? '单指拖动 · 双指缩放 · 轻点贺卡' : '上下左右拖动 · 滚轮调远近 · 点卡片阅读';
   let world, controls, tour, reading = 0, frame = 0, last = 0, lastLabel = 0, visible = false;
   let transitioning = false;
+  let firstFrame = false;
 
   function readCard(index) {
     reading = (index + cards.length) % cards.length;
@@ -52,11 +52,13 @@ export function openAlbum(section, greetings) {
   byId('reader-next').onclick = () => readCard(reading + 1);
   byId('close-card').onclick = () => view.close();
   byId('album-index-close').onclick = () => indexDialog.close();
+  const dialogEvents = new AbortController();
   for (const dialog of [view, indexDialog]) {
-    dialog.addEventListener('close', closeReader);
-    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener('close', closeReader, { signal: dialogEvents.signal });
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog) dialog.close();
+    }, { signal: dialogEvents.signal });
   }
-  indexButton.hidden = false;
   indexButton.textContent = `查看全部 ${cards.length} 张贺卡`;
   indexButton.onclick = () => {
     controls?.pause();
@@ -72,16 +74,20 @@ export function openAlbum(section, greetings) {
     return button;
   }));
 
-  function fallback() {
+  function dispose() {
     cancelAnimationFrame(frame);
     frame = 0;
-    dock.hidden = tourPanel.hidden = true;
-    status.textContent = '当前浏览器无法打开三维空间，点「查看全部贺卡」仍可阅读祝福。';
-    status.hidden = false;
-    stage.replaceChildren();
+    dialogEvents.abort();
+    dock.hidden = tourPanel.hidden = indexButton.hidden = true;
     controls?.dispose();
     world?.dispose();
+    stage.replaceChildren();
     controls = world = null;
+  }
+
+  function fallback(error) {
+    dispose();
+    onFailure(error);
   }
 
   try {
@@ -91,16 +97,16 @@ export function openAlbum(section, greetings) {
     tour = new MemoryTour(world, controls);
     controls.onManual = () => { tour.interrupt(); world.focusId = null; world.releaseTransition(); };
     world.canvas.setAttribute('aria-label', `三维贺卡，${gestureHint}`);
-    stage.addEventListener('engineerror', fallback, { once: true });
+    stage.addEventListener('engineerror', event => fallback(event.detail), { once: true, signal: dialogEvents.signal });
     // Let the page scroll into the album before the original wheel-to-dolly control takes over.
     stage.addEventListener('wheel', event => {
       const bounds = section.getBoundingClientRect();
       if (bounds.top > 32 || bounds.bottom < innerHeight * .7) event.stopPropagation();
-    }, { capture: true, passive: true });
+    }, { capture: true, passive: true, signal: dialogEvents.signal });
     world.setPhotos(cards);
-  } catch {
-    fallback();
-    return { setVisible() {} };
+  } catch (error) {
+    dispose();
+    throw error;
   }
 
   // Keep the album's camera targets, per-mode viewpoint restoration and object morphs.
@@ -212,42 +218,40 @@ export function openAlbum(section, greetings) {
     if (!world || !visible || transitioning || document.hidden || controls.paused) { last = 0; return; }
     const dt = last ? Math.min((now - last) / 1000, .05) : 1 / 60;
     last = now;
-    tour.update(dt);
-    controls.update(dt);
-    world.update(dt, now);
-    if (now - lastLabel > 130) { updateControls(); lastLabel = now; }
+    try {
+      tour.update(dt);
+      controls.update(dt);
+      world.update(dt, now);
+      if (!firstFrame && world.renderer.info.render.calls > 0) {
+        firstFrame = true;
+        onReady();
+      }
+      if (now - lastLabel > 130) { updateControls(); lastLabel = now; }
+    } catch (error) {
+      fallback(error);
+      return;
+    }
     wake();
   }
   function wake() {
     if (!frame && world && visible && !transitioning && !document.hidden && !controls.paused) frame = requestAnimationFrame(animate);
   }
 
-  byId('album-gesture').textContent = gestureHint;
-  status.hidden = true;
-  dock.hidden = tourPanel.hidden = false;
   updateControls();
   window.addEventListener('pagehide', event => {
-    if (event.persisted || !world) return;
-    cancelAnimationFrame(frame);
-    controls.dispose();
-    world.dispose();
-  });
+    if (!event.persisted) dispose();
+  }, { signal: dialogEvents.signal });
 
   return {
-    async prepareFirstFrame() {
-      if (!world || !transitioning || !visible || world.renderer.info.render.calls) return;
-      // Request the normal visible textures while the navigation veil covers the canvas.
-      const now = performance.now();
-      world.update(1 / 60, now);
-      const deadline = now + 250;
-      while (world && transitioning && visible && world.cache.pending.size &&
-             !world.cache.entries.size && performance.now() < deadline && !document.hidden) {
-        await new Promise(resolve => setTimeout(resolve, 16));
-      }
-      if (world && transitioning && visible) world.update(1 / 60, performance.now());
+    dispose,
+    showControls() {
+      if (!world) return;
+      byId('album-gesture').textContent = gestureHint;
+      dock.hidden = tourPanel.hidden = indexButton.hidden = false;
     },
     setTransitioning(value) {
       transitioning = value;
+      world?.cache.setSuspended(transitioning || !visible);
       cancelAnimationFrame(frame);
       frame = last = 0;
       if(!transitioning)wake();
@@ -256,6 +260,7 @@ export function openAlbum(section, greetings) {
       if (!world) return;
       if (visible && !value) controls.cancel();
       visible = value;
+      world.cache.setSuspended(transitioning || !visible);
       if (visible) wake();
       else {
         cancelAnimationFrame(frame);

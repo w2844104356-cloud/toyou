@@ -59,11 +59,15 @@ import { covers } from './cover-index.js';
 async function loadThumbnail(card) {
   const filename = covers.get(JSON.stringify([card.title, card.paper, card.width, card.height]));
   if (filename) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2800);
     try {
-      const response = await fetch(new URL('./covers/' + filename, import.meta.url));
+      const response = await fetch(new URL('./covers/' + filename, import.meta.url), { signal: controller.signal });
       if (response.ok && response.headers.get('Content-Type')?.includes('image/webp')) return await response.blob();
     } catch {
-      // The dynamic renderer also supports local previews and custom greetings.
+      // A stalled or missing optional cover can be generated from the original words.
+    } finally {
+      clearTimeout(timeout);
     }
   }
   return thumbnail(card);

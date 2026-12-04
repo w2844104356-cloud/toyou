@@ -204,3 +204,49 @@
   .album-dock button { min-height: 36px; padding-inline: 8px; }
   .album-camera button { min-width: 29px; padding-inline: 4px; }
 }
+
+/* The first view is in the document and works even if no module is delivered. */
+.wishes:not(.album-3d-ready) .album-stage { opacity: 0; pointer-events: none; }
+.album-basic {
+  position: absolute; z-index: 2; top: 48%; left: 0; right: 0;
+  translate: 0 -42%; color: var(--album-text);
+}
+.album-basic-track {
+  display: flex; align-items: flex-start; gap: clamp(12px, 2.7vw, 26px);
+  overflow-x: auto; padding: 15px max(8%, 22px) 22px;
+  scroll-padding-inline: max(8%, 22px); scroll-snap-type: x proximity;
+  overscroll-behavior-inline: contain; scrollbar-width: thin;
+}
+.album-basic-card {
+  flex: 0 0 clamp(155px, 43vw, 252px);
+  min-width: 0; scroll-snap-align: start; color: #493953;
+  background: linear-gradient(145deg, #f5ede1, #dfcdb9);
+  border: 5px solid #f9f0e3; border-radius: 7px;
+  box-shadow: 0 7px 18px #100a2380;
+}
+.album-basic-card:nth-child(3n+2) { background: linear-gradient(140deg, #ede0f6, #c3a8d4); }
+.album-basic-card:nth-child(3n+3) { background: linear-gradient(140deg, #e3edf9, #b8ccde); }
+.album-basic-card summary {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: clamp(95px, 28vw, 152px); margin: 7px; padding: 8px; gap: 3px;
+  border: 1px solid #584e6b48; text-align: center; list-style: none; cursor: pointer;
+}
+.album-basic-card summary::-webkit-details-marker { display: none; }
+.album-basic-card summary span { font-size: 26px; line-height: 1; }
+.album-basic-card summary strong { font-size: clamp(14px, 4vw, 20px); }
+.album-basic-card summary small { opacity: .75; font-size: 11px; }
+.album-basic-card p { margin: 0; padding: 5px 12px 13px; font-size: 14px; line-height: 1.55; }
+.album-loading {
+  position: absolute; z-index: 4; left: 8%; right: 8%;
+  bottom: calc(var(--album-bottom) + 108px);
+  color: var(--album-muted); text-align: center; font-size: 12px;
+}
+.album-loading p { display: inline; margin: 0; }
+.album-loading button {
+  margin-left: .35em; padding: 4px 8px; border: 1px solid var(--album-line);
+  border-radius: 1em; color: var(--album-accent); background: var(--album-panel);
+}
+@media (max-height: 480px) {
+  .album-basic { top: 47%; }
+  .album-loading { bottom: calc(var(--album-bottom) + 70px); }
+}
