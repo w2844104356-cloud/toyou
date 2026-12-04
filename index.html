@@ -12,15 +12,16 @@
   <link rel="stylesheet" href="capsules.css?v=12">
   <link rel="stylesheet" href="party-room.css?v=14">
   <noscript><style>.intro-scrim{display:none}.intro-active{overflow:auto!important}.intro-active .hero-copy,.intro-active .hero-feature,.intro-active .hero-actions,.intro-active .next-link{opacity:1!important;transform:none!important}.wish-trigger,.cake-hint{display:none!important}</style></noscript>
-  <script src="config.js?v=9" defer></script>
   <script src="cake-artwork.js?v=2" async></script>
   <script src="cake-particles.js?v=4" async></script>
-  <script src="effects.js?v=35" defer></script>
+  <script src="opening-clock.js?v=2" defer></script>
+  <script src="effects.js?v=36" defer></script>
+  <script src="config.js?v=9" defer></script>
   <script src="scene-transition.js?v=17" defer></script>
   <script src="capsules.js?v=12" defer></script>
   <script src="party-play.js?v=4" defer></script>
   <script src="party-room.js?v=16" defer></script>
-  <script src="main.js?v=32" defer></script>
+  <script src="site-runtime.js?v=20261204-1" defer></script>
 </head>
 <body class="intro-active">
   <canvas class="stars" id="stars" aria-hidden="true"></canvas>
@@ -388,74 +389,5 @@
   </div>
   <canvas class="cake-canvas" id="cake-canvas" aria-hidden="true"></canvas>
   <div class="scene-veil" id="scene-veil" aria-hidden="true" hidden></div>
-  <script>
-  // The text clock starts with the document. Deferred scripts only enhance it.
-  (() => {
-    const overlay = document.getElementById('intro');
-    const number = document.getElementById('intro-number');
-    const progress = document.getElementById('intro-progress');
-    const duration = 6000;
-    let started = 0, active = false, tickTimer, deadline, watchdog, onExpire, onRecover;
-    const elapsed = () => Math.min(duration, Math.max(0, Date.now() - started));
-    function release(fallback) {
-      active = false;
-      clearInterval(tickTimer);
-      clearTimeout(deadline);
-      clearTimeout(watchdog);
-      overlay.hidden = true;
-      document.body.classList.remove('intro-active');
-      if (fallback) {
-        document.getElementById('birthday').classList.add('hero-no-canvas');
-        if (onRecover) onRecover();
-      }
-    }
-    function finish() {
-      if (!active) return;
-      active = false;
-      clearInterval(tickTimer);
-      clearTimeout(deadline);
-      progress.style.transform = 'scaleX(1)';
-      if (!onExpire) { release(true); return; }
-      // An interrupted graphics callback must not leave the site locked.
-      watchdog = setTimeout(() => release(true), 4000);
-      try { onExpire(); } catch (error) {
-        console.warn('Birthday opening could not animate', error);
-        release(true);
-      }
-    }
-    function tick() {
-      if (!active) return;
-      const gone = elapsed();
-      if (gone >= duration) { finish(); return; }
-      const label = String(5 - Math.floor(gone / 1200));
-      if (number.textContent !== label) number.textContent = label;
-      progress.style.transform = 'scaleX(' + gone / duration + ')';
-    }
-    function start() {
-      clearInterval(tickTimer);
-      clearTimeout(deadline);
-      clearTimeout(watchdog);
-      active = true;
-      started = Date.now();
-      overlay.hidden = false;
-      overlay.classList.remove('is-opening', 'particles-painted');
-      overlay.dataset.particles = 'svg';
-      document.body.classList.add('intro-active');
-      tick();
-      tickTimer = setInterval(tick, 100);
-      deadline = setTimeout(tick, duration);
-    }
-    window.birthdayOpening = {
-      start, finish, release, elapsed,
-      get active() { return active; },
-      attach(expire, recover) { onExpire = expire; onRecover = recover; }
-    };
-    document.getElementById('skip-intro').addEventListener('click', finish);
-    document.addEventListener('visibilitychange', tick);
-    window.addEventListener('pageshow', tick);
-    if (!location.hash || location.hash === '#birthday') start();
-    else release(false);
-  })();
-  </script>
 </body>
 </html>

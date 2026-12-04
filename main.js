@@ -3,76 +3,20 @@ const scenes = [...document.querySelectorAll('main section.scene')];
 const navLinks = [...document.querySelectorAll('.scene-nav a')];
 const hero = byId('birthday');
 const cakeStage = byId('cake-stage');
-const cake = new CakeShow(byId('cake-canvas'), cakeStage);
+const cake = birthdayCake.show;
 const city = new NightCity(byId('city'));
 const starCanvas = byId('stars');
 const intro = byId('intro');
-const introControls = [byId('main'), document.querySelector('.masthead'), document.querySelector('.scene-nav')];
 const wishButton = byId('make-wish');
 const candleButton = byId('candle-wish');
 const wishStatus = byId('wish-status');
 const candleHint = byId('candle-hint');
-let introLayerTimer;
-let introInputLocked = false;
-const keepIntroPosition = () => {
-  if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
-};
-const stopIntroScroll = event => {
-  if (!event.ctrlKey && (event.touches?.length ?? 1) === 1) event.preventDefault();
-};
-const introScrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
-function setIntroInputLocked(locked) {
-  if (introInputLocked === locked) return;
-  introInputLocked = locked;
-  if (locked) {
-    window.addEventListener('wheel', stopIntroScroll, { passive: false });
-    window.addEventListener('scroll', keepIntroPosition, { passive: true });
-    intro.addEventListener('touchmove', stopIntroScroll, { passive: false });
-    keepIntroPosition();
-  } else {
-    window.removeEventListener('wheel', stopIntroScroll);
-    window.removeEventListener('scroll', keepIntroPosition);
-    intro.removeEventListener('touchmove', stopIntroScroll);
-  }
-}
-window.addEventListener('keydown', event => {
-  if (introInputLocked && (introScrollKeys.has(event.key) ||
-      (event.code === 'Space' && !event.target.closest('button')))) event.preventDefault();
-});
-hero.classList.toggle('hero-no-canvas', !cake.ctx);
-
 byId('recipient').textContent = birthdayText.name ? `${birthdayText.name}，` : '';
 byId('greeting').textContent = birthdayText.greeting;
 
-function endIntro() {
-  setIntroInputLocked(false);
-  introControls.forEach(item => { item.inert = false; });
-  if (intro.contains(document.activeElement)) byId('birthday-title').focus({ preventScroll: true });
-  birthdayOpening.release(false);
-  introLayerTimer = setTimeout(() => document.body.classList.remove('intro-layered'), 900);
-}
-
-function recoverIntro() {
-  cake.mode = 'cake';
-  cake.visualFailed = true;
-  cake.canvas.hidden = true;
-  cake.particleRenderer?.disable();
-  endIntro();
-}
-
-function playIntro(restart = true) {
+function playIntro() {
   setWishState('ready');
-  clearTimeout(introLayerTimer);
-  if (restart) birthdayOpening.start();
-  document.body.classList.add('intro-layered');
-  setIntroInputLocked(true);
-  introControls.forEach(item => { item.inert = true; });
-  byId('skip-intro').focus({ preventScroll: true });
-  birthdayOpening.attach(() => cake.reveal(), recoverIntro);
-  cake.canvas.hidden = false;
-  hero.classList.toggle('hero-no-canvas', !cake.ctx);
-  try { cake.startIntro(() => intro.classList.add('is-opening'), endIntro); }
-  catch (error) { cake.failOpeningVisual(error); }
+  birthdayCake.start();
 }
 
 byId('replay').addEventListener('click', () => {
@@ -203,8 +147,9 @@ const night = byId('night');
 let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
 let cityNeedsResize = true, cityWasVisible = false;
 let album, albumVisible;
-let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline, albumImportNumber = 0;
+let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline;
 let albumInitScheduled = false;
+let basicScrollUntil = 0, basicScrollTimer, starsPainted;
 let portalImage;
 const basicCards = byId('album-basic');
 const albumNotice = byId('album-loading');
@@ -213,9 +158,10 @@ const albumSection = byId('wishes');
 const basicTrack = basicCards.querySelector('.album-basic-track');
 const albumGesture = byId('album-gesture');
 const albumLog = [];
-const logAlbum = (phase, error) => {
-  if (albumLog.length === 80) albumLog.shift();
-  albumLog.push({ phase, ms: Math.round(performance.now()), ...(error ? { error: String(error) } : {}) });
+const logAlbum = (phase, detail) => {
+  if (albumLog.length === 120) albumLog.shift();
+  albumLog.push({ phase, ms: performance.now(), attempt: albumAttempt,
+    ...(detail && typeof detail === 'object' ? { detail } : detail ? { error: String(detail) } : {}) });
   performance.mark('album:' + phase);
 };
 window.birthdayAlbumDiagnostics = () => albumLog.slice();
@@ -225,6 +171,9 @@ window.birthdayGraphicsDiagnostics = () => ({
   album: { state: albumState, events: window.birthdayAlbumDiagnostics(), frame: album?.diagnostics() },
   device: { dpr: devicePixelRatio, cores: navigator.hardwareConcurrency, memoryGiB: navigator.deviceMemory ?? null }
 });
+document.addEventListener('click', event => {
+  if (event.target.closest('a[href="#wishes"]')) logAlbum('T0', { entry: 'link' });
+}, true);
 let sceneTransitionActive = false;
 let cityIdlePending = false;
 let cityPreparation;
@@ -239,11 +188,12 @@ function prepareCityStep() {
 
 function prepareUpcomingCity() {
   const nearCity = () => (activeScene >= 1 && activeScene <= 3) || cityWasVisible;
-  if (!nearCity() || !cityNeedsResize || cityIdlePending || sceneTransitionActive) return;
+  const albumStarting = () => albumState === 'queued' || albumState === 'rendering';
+  if (!nearCity() || !cityNeedsResize || cityIdlePending || sceneTransitionActive || albumStarting()) return;
   cityIdlePending = true;
   const prepare = () => {
     cityIdlePending = false;
-    if (!nearCity() || !cityNeedsResize || sceneTransitionActive || document.hidden) return;
+    if (!nearCity() || !cityNeedsResize || sceneTransitionActive || albumStarting() || document.hidden) return;
     prepareCityStep();
     if (!cityNeedsResize && cityWasVisible) city.draw(cityProgress);
     prepareUpcomingCity();
@@ -252,10 +202,11 @@ function prepareUpcomingCity() {
   else window.setTimeout(prepare, 32);
 }
 
-function setAlbumNotice(message, retry = false) {
+function setAlbumNotice(message, retry = false, label = '重试三维空间') {
   byId('album-status').textContent = message;
   albumNotice.hidden = !message;
   albumRetry.hidden = !retry;
+  albumRetry.textContent = label;
 }
 
 function resetAlbumSurface() {
@@ -274,17 +225,34 @@ function failAlbum(attempt, phase, error) {
   resetAlbumSurface();
   logAlbum(phase, error);
   setAlbumNotice('三维空间暂不可用，贺卡可继续阅读。', true);
+  prepareUpcomingCity();
 }
 
-function showAlbumWhenIdle(attempt) {
+function showAlbumWhenIdle(attempt, explicit = false) {
   if (attempt !== albumAttempt || albumState !== 'painted' || sceneTransitionActive || !albumVisible) return;
-  if (basicCards.querySelector('details[open]') || basicCards.contains(document.activeElement)) return;
+  if (!explicit) {
+    const focused = document.activeElement;
+    const keyboardReading = basicCards.contains(focused) &&
+      (CSS.supports('selector(:focus-visible)') ? focused.matches(':focus-visible') : focused === basicTrack);
+    if (basicCards.querySelector('details[open]') || keyboardReading) {
+      setAlbumNotice('三维空间已就绪。', true, '进入三维空间');
+      return;
+    }
+    const remaining = basicScrollUntil - performance.now();
+    if (remaining > 0) {
+      clearTimeout(basicScrollTimer);
+      basicScrollTimer = setTimeout(() => showAlbumWhenIdle(attempt), remaining + 1);
+      return;
+    }
+  }
   albumState = 'ready';
   albumSection.classList.add('album-3d-ready');
   album.showControls();
   basicCards.hidden = true;
   setAlbumNotice('');
   logAlbum('3d-visible');
+  logAlbum('T13', { interaction: 'pointer and controls enabled' });
+  if (explicit) byId('album-index').focus({ preventScroll: true });
 }
 
 function watchAlbumFrame(attempt) {
@@ -297,23 +265,32 @@ function watchAlbumFrame(attempt) {
 }
 
 function scheduleAlbumInit() {
-  if (!albumVisible || sceneTransitionActive || albumState !== 'downloaded' || albumInitScheduled) return;
+  if (!albumVisible || sceneTransitionActive || albumState !== 'queued' || albumInitScheduled) return;
   albumInitScheduled = true;
   // Paint the usable cards first. Construction never runs on the scroll/veil callback.
   const init = () => {
     albumInitScheduled = false;
-    if (!albumVisible || sceneTransitionActive || albumState !== 'downloaded' || document.hidden) return;
+    if (!albumVisible || sceneTransitionActive || albumState !== 'queued' || document.hidden) return;
     const attempt = albumAttempt;
     albumState = 'rendering';
-    logAlbum('webgl-start');
     try {
+      if (!albumModule) {
+        const start = performance.now();
+        logAlbum('module-start', { source: 'included in site-runtime.js', network: false });
+        albumModule = createBirthdayAlbumRuntime();
+        logAlbum('module-ready', { durationMs: performance.now() - start });
+      }
+      logAlbum('webgl-start');
+      logAlbum('T11', { source: 'existing background star canvas', paintedAt: starsPainted ?? null });
       album = albumModule.openAlbum(albumSection, birthdayText.cards, {
+        trace: logAlbum,
         onReady() {
           if (attempt !== albumAttempt) return;
           clearTimeout(albumDeadline);
           albumState = 'painted';
           logAlbum('first-textured-frame');
           showAlbumWhenIdle(attempt);
+          prepareUpcomingCity();
         },
         onFailure: (error, phase) => failAlbum(attempt, phase || 'webgl-failure', error)
       });
@@ -330,27 +307,10 @@ function scheduleAlbumInit() {
 
 function startAlbumUpgrade() {
   if (albumState !== 'idle' && albumState !== 'fallback') return;
-  const attempt = ++albumAttempt;
+  ++albumAttempt;
+  albumState = 'queued';
   setAlbumNotice('');
-  if (albumModule) {
-    albumState = 'downloaded';
-    scheduleAlbumInit();
-    return;
-  }
-  albumState = 'downloading';
-  logAlbum('module-start');
-  // A slow import cannot block the readable cards or consume the rendering budget.
-  albumDeadline = setTimeout(() => failAlbum(attempt, 'module-timeout', '3D module did not finish loading'), 10000);
-  const url = './album/runtime.js?v=20261204-1' + (albumImportNumber ? '&retry=' + albumImportNumber : '');
-  albumImportNumber++;
-  import(url).then(module => {
-    if (attempt !== albumAttempt) return;
-    clearTimeout(albumDeadline);
-    albumModule = module;
-    albumState = 'downloaded';
-    logAlbum('module-ready');
-    scheduleAlbumInit();
-  }).catch(error => failAlbum(attempt, 'module-failure', error));
+  scheduleAlbumInit();
 }
 
 function updateAlbum(visible) {
@@ -365,12 +325,25 @@ function updateAlbum(visible) {
     portalImage.fetchPriority = 'low';
     portalImage.src = './assets/scene-portal.webp';
   }
-  if (albumState === 'idle') startAlbumUpgrade();
-  if (albumState === 'downloaded') scheduleAlbumInit();
+  if (albumState === 'idle' || albumState === 'queued') {
+    if (!albumLog.some(event => event.phase === 'T0')) logAlbum('T0', { entry: 'viewport' });
+    if (!albumLog.some(event => event.phase === 'T3')) requestAnimationFrame(() => {
+      if (albumVisible && !sceneTransitionActive && !basicCards.hidden &&
+          !albumLog.some(event => event.phase === 'T3')) logAlbum('T3', { source: 'inline HTML' });
+    });
+    if (albumState === 'idle') startAlbumUpgrade();
+    else scheduleAlbumInit();
+  }
   if (albumState === 'painted') showAlbumWhenIdle(albumAttempt);
 }
 
-albumRetry.addEventListener('click', startAlbumUpgrade);
+albumRetry.addEventListener('click', () => {
+  if (albumState === 'painted') showAlbumWhenIdle(albumAttempt, true);
+  else startAlbumUpgrade();
+});
+for (const event of ['pointerdown', 'scroll']) basicTrack.addEventListener(event, () => {
+  basicScrollUntil = performance.now() + 350;
+}, { passive: true });
 basicCards.addEventListener('toggle', () => showAlbumWhenIdle(albumAttempt), true);
 basicCards.addEventListener('focusout', () => queueMicrotask(() => showAlbumWhenIdle(albumAttempt)));
 
@@ -439,6 +412,7 @@ function onScroll() {
 
 function onResize() {
   paintStars(starCanvas);
+  starsPainted = performance.now();
   cake.resize();
   cityPreparation = null;
   cityNeedsResize = true;
@@ -477,7 +451,6 @@ installSceneTransitions(scenes, byId('scene-veil'), section => {
     prepareUpcomingCity();
   }
 });
-if (birthdayOpening.active) playIntro(false);
 
 if (new URLSearchParams(location.search).get('compat-debug') === '1') {
   const report = document.createElement('button');

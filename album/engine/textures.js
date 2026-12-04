@@ -1,6 +1,6 @@
 import {Texture,SRGBColorSpace,LinearFilter,LinearMipmapLinearFilter} from '../vendor/three.module.js';
 export class TextureCache {
-  constructor(limit=72,anisotropy=1,prepare=()=>{}){this.uploadTurn=Promise.resolve();this.uploadWaiters=new Set();this.uploadSuspended=false;this.prepare=prepare;this.limit=limit;this.anisotropy=anisotropy;this.entries=new Map();this.pending=new Set();this.failed=new Set();this.needed=new Map();this.generation=0;this.decoding=0;this.failures=0;this.disposed=0;this.loads=0;this.hits=0;this.refined=new Set();this.refinements=0;this.refinementFailures=0;}
+  constructor(limit=72,anisotropy=1,prepare=()=>{},trace=()=>{}){this.uploadTurn=Promise.resolve();this.uploadWaiters=new Set();this.uploadSuspended=false;this.prepare=prepare;this.trace=trace;this.limit=limit;this.anisotropy=anisotropy;this.entries=new Map();this.pending=new Set();this.failed=new Set();this.needed=new Map();this.generation=0;this.decoding=0;this.failures=0;this.disposed=0;this.loads=0;this.hits=0;this.refined=new Set();this.refinements=0;this.refinementFailures=0;}
   request(photos){
     this.needed=new Map(photos.filter(p=>!this.failed.has(p.id)).slice(0,this.limit).map(p=>[p.id,p]));
     for(const [id,e] of [...this.entries])if(this.needed.has(id)){this.entries.delete(id);this.entries.set(id,e);}
@@ -63,8 +63,13 @@ export class TextureCache {
     const generation = this.generation;
     this.refining = true;
     this.refined.add(id);
+    const start = performance.now();
     this.loadCover(photo).then(async image => {
       if (!image || this.generation !== generation || this.entries.get(id) !== previous) return;
+      if (!this.firstHighResolution) {
+        this.firstHighResolution = true;
+        this.trace('T4-HD', { card: id, source: 'original WebP', durationMs: performance.now() - start });
+      }
       await this.nextUpload();
       if (this.generation !== generation || this.entries.get(id) !== previous) return;
       const texture = this.makeTexture(image);
@@ -91,15 +96,20 @@ export class TextureCache {
         if(this.entries.size>=this.limit&&this.needed.has(id))this.evictOne();
         if(this.entries.has(id)||this.entries.size<this.limit){try{this.setTexture(id,texture,this.entries.get(id));}catch(error){this.release({texture});throw error;}}
         else this.release({texture});
-      }).catch(()=>{if(generation===this.generation&&version===(this.versions?.get(id)||0)){this.failures++;this.failed.add(id);this.needed.delete(id);}}).finally(()=>{
+      }).catch(error=>{if(generation===this.generation&&version===(this.versions?.get(id)||0)){this.failures++;this.lastError=String(error);this.failed.add(id);this.needed.delete(id);this.trace('texture-failure',{card:id,error:this.lastError});}}).finally(()=>{
         if(generation===this.generation){this.pending.delete(id);this.decoding--;this.pump();}
       });
     }
     this.refine();
   }
   async load(photo){
-    if (photo.paintCover) return this.makeTexture(photo.paintCover());
-    return this.makeTexture(await this.readImage(photo.thumb));
+    const start = performance.now();
+    const image = photo.paintCover ? photo.paintCover() : await this.readImage(photo.thumb);
+    if (!this.firstCover) {
+      this.firstCover = true;
+      this.trace('T4', { card: photo.id, source: photo.paintCover ? 'Canvas 2D' : 'image', durationMs: performance.now() - start });
+    }
+    return this.makeTexture(image);
   }
   makeTexture(image) {
     // TexImageSource honors UNPACK_FLIP_Y_WEBGL. ImageBitmap ignores this

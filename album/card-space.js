@@ -6,9 +6,12 @@ import { makeBirthdayCards, usePaper } from './card-paper.js?v=7';
 
 export { SpatialWorld };
 
-export function openAlbum(section, greetings, { onReady = () => {}, onFailure = () => {} } = {}) {
+export function openAlbum(section, greetings, { onReady = () => {}, onFailure = () => {}, trace = () => {} } = {}) {
   const byId = id => document.getElementById(id);
+  const dataStart = performance.now();
+  trace('T1', { source: 'page configuration', network: false });
   const cards = makeBirthdayCards(greetings);
+  trace('T2', { cards: cards.length, durationMs: performance.now() - dataStart });
   const stage = byId('album-stage');
   const dock = byId('album-dock');
   const tourPanel = byId('album-tour');
@@ -97,7 +100,7 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
   }
 
   try {
-    world = new SpatialWorld(stage, { touchScreen });
+    world = new SpatialWorld(stage, { touchScreen, trace });
     const hitTest = (x, y) => world.pickIndex(x, y);
     controls = new MouseCamera(world.canvas, world.camera, (x, y, hit = hitTest(x,y)) => {
       if (hit !== undefined) openCard(hit);
@@ -233,6 +236,7 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
       world.update(dt, now);
       if (!firstFrame && world.visible.some(item => item.drawnFrame === world.frame)) {
         firstFrame = true;
+        trace('T12', { drawCalls: world.renderer.info.render.calls, texturedCards: world.visible.length });
         onReady();
       }
       if (now - lastLabel > 130) { updateControls(); lastLabel = now; }

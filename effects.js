@@ -1397,3 +1397,73 @@ class FireworkShow {
     this.onFinish(completed);
   }
 }
+
+// Run the critical opening before configuration and the later scene scripts execute.
+const birthdayCake = (() => {
+  const byId = id => document.getElementById(id);
+  const intro = byId('intro');
+  const hero = byId('birthday');
+  const introControls = [byId('main'), document.querySelector('.masthead'), document.querySelector('.scene-nav')];
+  const cake = new CakeShow(byId('cake-canvas'), byId('cake-stage'));
+  let introLayerTimer;
+  let introInputLocked = false;
+  const keepIntroPosition = () => {
+    if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+  const stopIntroScroll = event => {
+    if (!event.ctrlKey && (event.touches?.length ?? 1) === 1) event.preventDefault();
+  };
+  const introScrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+  function setIntroInputLocked(locked) {
+    if (introInputLocked === locked) return;
+    introInputLocked = locked;
+    if (locked) {
+      window.addEventListener('wheel', stopIntroScroll, { passive: false });
+      window.addEventListener('scroll', keepIntroPosition, { passive: true });
+      intro.addEventListener('touchmove', stopIntroScroll, { passive: false });
+      keepIntroPosition();
+    } else {
+      window.removeEventListener('wheel', stopIntroScroll);
+      window.removeEventListener('scroll', keepIntroPosition);
+      intro.removeEventListener('touchmove', stopIntroScroll);
+    }
+  }
+  window.addEventListener('keydown', event => {
+    if (introInputLocked && (introScrollKeys.has(event.key) ||
+        (event.code === 'Space' && !event.target.closest('button')))) event.preventDefault();
+  });
+  function endIntro() {
+    setIntroInputLocked(false);
+    introControls.forEach(item => { item.inert = false; });
+    if (intro.contains(document.activeElement)) byId('birthday-title').focus({ preventScroll: true });
+    birthdayOpening.release(false);
+    introLayerTimer = setTimeout(() => document.body.classList.remove('intro-layered'), 900);
+  }
+
+  function recoverIntro() {
+    cake.mode = 'cake';
+    cake.visualFailed = true;
+    cake.canvas.hidden = true;
+    cake.particleRenderer?.disable();
+    endIntro();
+  }
+
+  function startIntro(restart = true) {
+    clearTimeout(introLayerTimer);
+    if (restart) birthdayOpening.start();
+    document.body.classList.add('intro-layered');
+    setIntroInputLocked(true);
+    introControls.forEach(item => { item.inert = true; });
+    byId('skip-intro').focus({ preventScroll: true });
+    birthdayOpening.attach(() => cake.reveal(), recoverIntro);
+    cake.canvas.hidden = false;
+    hero.classList.toggle('hero-no-canvas', !cake.ctx);
+    try { cake.startIntro(() => intro.classList.add('is-opening'), endIntro); }
+    catch (error) { cake.failOpeningVisual(error); }
+  }
+
+  hero.classList.toggle('hero-no-canvas', !cake.ctx);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) cake.wake(); });
+  if (birthdayOpening.active) startIntro(false);
+  return { show: cake, start: startIntro };
+})();

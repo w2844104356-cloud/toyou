@@ -62,7 +62,7 @@ async function loadCover(card) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2800);
     try {
-      const response = await fetch(new URL('./covers/' + filename, import.meta.url), { signal: controller.signal });
+      const response = await fetch(new URL('./album/covers/' + filename, document.baseURI), { signal: controller.signal });
       if (response.ok && response.headers.get('Content-Type')?.includes('image/webp')) return await response.blob();
     } catch {
       // A stalled or missing optional cover can be generated from the original words.

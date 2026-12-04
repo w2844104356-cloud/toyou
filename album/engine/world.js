@@ -19,9 +19,20 @@ gl_FragColor=vec4(c,alpha);
 }`;
 
 export class SpatialWorld {
-  constructor(host,{touchScreen=false}={}){
+  constructor(host,{touchScreen=false,trace=()=>{}}={}){
     this.host=host;this.auditVisibility=!touchScreen;
-    this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'default'});
+    this.trace=trace;
+    const canvas=document.createElement('canvas');
+    const contextStart=performance.now();
+    canvas.getContext=(kind, attributes)=>{
+      const start=performance.now();
+      const context=HTMLCanvasElement.prototype.getContext.call(canvas,kind,attributes);
+      trace('T6',{kind,available:!!context,durationMs:performance.now()-start});
+      return context;
+    };
+    try { this.renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'default'}); }
+    finally { delete canvas.getContext; }
+    trace('T5',{durationMs:performance.now()-contextStart});
     this.gl=this.renderer.getContext();
     this.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{
       const details=[gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment)].filter(Boolean);
@@ -30,15 +41,20 @@ export class SpatialWorld {
     this.renderer.setClearColor(0xf5f4ef,0);this.renderer.outputColorSpace=THREE.SRGBColorSpace;
     this.canvas=this.renderer.domElement;this.canvas.className='space-canvas';this.canvas.setAttribute('aria-label','照片空间，鼠标拖动平移，滚轮前进后退，点击照片查看');host.replaceChildren(this.canvas);
     this.camera=new THREE.PerspectiveCamera(48,1,40,6100);this.camera.position.set(0,0,1650);
-    this.scene=new THREE.Scene();this.geometry=new THREE.PlaneGeometry(1,1);
+    this.scene=new THREE.Scene();
+    const geometryStart=performance.now();
+    this.geometry=new THREE.PlaneGeometry(1,1);
+    trace('T7',{durationMs:performance.now()-geometryStart});
     this.cache=new TextureCache(S.textureLimit,Math.min(16,this.renderer.capabilities.getMaxAnisotropy()),texture=>{
+      const start=this.firstTextureUploaded?null:performance.now();
       this.renderer.initTexture(texture);
       if (!this.firstTextureUploaded) {
         const error=this.gl.getError();
         if (error !== this.gl.NO_ERROR) throw new Error('First card texture upload failed (GL ' + error + ')');
         this.firstTextureUploaded=true;
+        trace('T10',{durationMs:performance.now()-start,width:texture.image.width,height:texture.image.height});
       }
-    });
+    },trace);
     this.items=new Map();this.chunks=new Map();this.chunkLife=new ChunkLifetime(S.residentChunks,S.releaseGraceMs);this.layoutCache=new Map();this.photos=[];this.mode='scatter';this.frustum=new THREE.Frustum();this.matrix=new THREE.Matrix4();this.sphere=new THREE.Sphere();this.vector=new THREE.Vector3();this.ray=new THREE.Raycaster();this.pointer=new THREE.Vector2();
     this.lastStream=0;this.lastCell='';this.streamMs=0;this.streamMaxMs=0;this.streams=0;this.visible=[];this.selection=new ContinuousSelection();this.transition=1;this.origin=new THREE.Vector3();this.rebases=0;this.lastStreamPosition=new THREE.Vector3();this.createdChunks=0;this.releasedChunks=0;this.unexpectedDrops=0;this.lastVisible=new Map();this.coldCenterFrames=0;this.interiorAdmissions=0;this.textureDropouts=0;this.previousCandidates=new Set();this.frame=0;this.lastDrawn=new Map();this.visibilityEvents=[];this.visibilityFaultFrames=0;
     this.outgoing=[];this.focusId=null;this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.resize();
@@ -91,7 +107,12 @@ export class SpatialWorld {
       prior.key=key;prior.slot=slot;prior.photo=this.photos[slot.photo];prior.wanted=true;prior.mesh.userData.photo=slot.photo;this.items.set(key,prior);return prior;
     }
     const photo=this.photos[slot.photo],height=(slot.width-14)/photo.ratio,cardHeight=height+21;
+    const materialStart=this.firstMaterial?null:performance.now();
     const material=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:fragment,uniforms:{picture:{value:null},alpha:{value:0},unavailable:{value:0},imageRect:{value:new THREE.Vector4(7/slot.width,14/cardHeight,(slot.width-14)/slot.width,height/cardHeight)}},transparent:true,depthWrite:false,side:THREE.DoubleSide});
+    if(materialStart!==null){
+      this.firstMaterial=true;
+      this.trace('T8',{durationMs:performance.now()-materialStart});
+    }
     const mesh=new THREE.Mesh(this.geometry,material);
     mesh.scale.set(slot.width,cardHeight,1);mesh.position.set(slot.x,slot.y,slot.z).sub(this.origin);mesh.rotation.z=slot.tilt;mesh.userData.photo=slot.photo;mesh.visible=false;this.scene.add(mesh);
     const item={key,mesh,slot,photo,token:mesh.id,opacity:0,wanted:true,depth:0,distance:0};mesh.onAfterRender=()=>{item.drawnFrame=this.frame;};this.items.set(key,item);
@@ -317,8 +338,14 @@ export class SpatialWorld {
       const texture=this.cache.get(item.photo.id);if(texture)item.mesh.material.uniforms.picture.value=texture;
       if(item.opacity<=.005){this.scene.remove(item.mesh);item.mesh.material.dispose();return false;}return true;
     });
+    const renderStart=!this.firstProgram&&this.visible.length?performance.now():null;
     this.renderer.render(this.scene,this.camera);
     if (this.shaderError) throw this.shaderError;
+    if(renderStart!==null&&this.renderer.info.programs.length){
+      this.firstProgram=true;
+      this.trace('T9',{programs:this.renderer.info.programs.length,
+        firstDrawWithLinkMs:performance.now()-renderStart});
+    }
     if(!this.auditVisibility)return;
     // Audit the actual draw lifecycle, independent of wanted/inView flags. The old
     // counter could never see an item removed from those very sets by mistake.
@@ -352,7 +379,8 @@ export class SpatialWorld {
     }
     return {planned,drawn,frames:this.frame,drawCalls:this.renderer.info.render.calls,
       textures:this.cache.entries.size,gpuTextures:this.renderer.info.memory.textures,
-      textureFailures:this.cache.failures,refinements:this.cache.refinements,refinementFailures:this.cache.refinementFailures,
+      textureFailures:this.cache.failures,lastTextureError:this.cache.lastError,
+      refinements:this.cache.refinements,refinementFailures:this.cache.refinementFailures,
       textureMiB:this.cache.bytes/1048576,buffer:[this.canvas.width,this.canvas.height],dpr:this.renderer.getPixelRatio()};
   }
   catalogDiagnostics(){return {catalogUpdates:this.catalogUpdates||0,slotBindings:this.slotBindings?.size||0,bindingRevision:this.bindingRevision||0,instances:[...this.items.values()].filter(i=>i.mesh.visible).map(i=>({key:i.key,id:i.photo.id,token:i.token,position:[i.slot.x,i.slot.y,i.slot.z]}))};}
