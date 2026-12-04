@@ -7,6 +7,8 @@ const paperStyles = [
   { light: '#766185', shade: '#3a294d', ink: '#eed9b9', symbol: '✶', frame: 'orbit' }
 ];
 
+import { covers } from './cover-index.js';
+
 export function usePaper(element, paper) {
   element.style.setProperty('--card-background', `linear-gradient(150deg, ${paper.light}, ${paper.shade})`);
   element.style.setProperty('--card-ink', paper.ink);
@@ -54,9 +56,7 @@ function paintFrame(ctx, width, height, frame) {
   ctx.setLineDash([]);
 }
 
-import { covers } from './cover-index.js';
-
-async function loadThumbnail(card) {
+async function loadCover(card) {
   const filename = covers.get(JSON.stringify([card.title, card.paper, card.width, card.height]));
   if (filename) {
     const controller = new AbortController();
@@ -70,18 +70,17 @@ async function loadThumbnail(card) {
       clearTimeout(timeout);
     }
   }
-  return thumbnail(card);
+  return null;
 }
 
-function thumbnail(card) {
+function paintCover(card) {
   const canvas = document.createElement('canvas');
   const { width, height } = card;
-  const resolution = 2;
-  canvas.width = width * resolution;
-  canvas.height = height * resolution;
+  canvas.width = width;
+  canvas.height = height;
   const { light, shade, ink, frame, symbol } = card.paper;
   const ctx = canvas.getContext('2d');
-  ctx.scale(resolution, resolution);
+  if (!ctx) throw new Error('Canvas 2D cannot draw a card cover');
   const center = width / 2;
   const gradient = ctx.createLinearGradient(15, 12, width, height);
   gradient.addColorStop(0, light);
@@ -111,21 +110,18 @@ function thumbnail(card) {
   ctx.font = '29px "Songti SC", SimSun, serif';
   ctx.fillText('生日快乐', center, 320);
   ctx.globalAlpha = 1;
-  return new Promise((resolve, reject) => canvas.toBlob(blob => {
-    if (blob) resolve(blob);
-    else reject(new Error('Unable to render a birthday card texture'));
-  }, 'image/png'));
+  return canvas;
 }
 
 export function makeBirthdayCards(entries) {
   return entries.map(([title, text], index) => {
-    let image;
     const card = {
       id: `wish:${index}`,
       title, text,
       width: 504, height: 420, ratio: 1.2,
       paper: paperStyles[index % paperStyles.length],
-      getThumbnail() { return image ??= loadThumbnail(card); }
+      paintCover() { return paintCover(card); },
+      loadCover() { return loadCover(card); }
     };
     return card;
   });

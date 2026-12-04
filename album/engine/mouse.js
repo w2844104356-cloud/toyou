@@ -3,8 +3,9 @@ import {clamp,dampFactor,normalizeWheel} from './spatial.js?v=20261019-library2'
 import {springStep} from './flow.js?v=20261023-depth1';
 import {ORBIT} from './orbit.js?v=20261023-depth1';
 export class MouseCamera {
-  constructor(canvas,camera,onPick){
+  constructor(canvas,camera,onPick,hitTest){
     this.canvas=canvas;this.camera=camera;this.onPick=onPick;this.base=new Vector3(0,0,1650);this.velocity=new Vector3();this.parallax=new Vector3();this.pointer={x:0,y:0};this.gesture=null;this.touches=new Map();this.paused=false;this.saved=null;this.travel=0;this.abort=new AbortController();
+    this.hitTest=hitTest;
     const on=(target,type,fn,options={})=>target.addEventListener(type,fn,{...options,signal:this.abort.signal});
     on(canvas,'pointerdown',e=>this.down(e));on(canvas,'pointermove',e=>this.move(e));on(canvas,'pointerup',e=>this.up(e));
     for (const type of ['pointercancel', 'lostpointercapture']) on(canvas, type, e => {
@@ -31,6 +32,7 @@ export class MouseCamera {
     if (e.pointerType === 'touch') this.touches.set(e.pointerId, e);
     if (this.touches.size < 2) {
       this.startDrag(e);
+      if (e.pointerType === 'touch') this.gesture.hit = this.hitTest?.(e.clientX, e.clientY);
       return;
     }
     if (!this.gesture.pinch) {
@@ -75,7 +77,7 @@ export class MouseCamera {
       this.gesture = null;
       this.canvas.classList.remove('dragging');
       if (performance.now() - g.time > 110) this.velocity.x = this.velocity.y = 0;
-      if (!g.drag && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= 6) this.onPick(e.clientX, e.clientY);
+      if (!g.drag && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= 6) this.onPick(e.clientX, e.clientY, g.hit);
     }
     if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
   }

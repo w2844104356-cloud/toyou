@@ -205,6 +205,15 @@ h2 { font-size: clamp(42px, 5.4vw, 83px); line-height: 1.12; letter-spacing: -.0
 .intro-track { position: absolute; top: calc(49% + min(43vmin, 284px)); left: 50%; translate: -50%; width: min(23vw, 132px); height: 2px; border-radius: 20px; background: #cfd6de36; overflow: hidden; }
 .intro-track i { display: block; height: 100%; background: linear-gradient(90deg,#8ca7c2,#f4dcb2); transform: scaleX(0); transform-origin: left; }
 .intro-scrim.particles-painted .intro-number { opacity: 0; }
+.intro-sparks {
+  position: absolute; top: 49.2%; left: 50%; width: min(86vw, 68vh); aspect-ratio: 1;
+  transform: translate(-50%, -50%); pointer-events: none; opacity: .85;
+  animation: intro-spark-drift 16s linear infinite;
+}
+.intro-sparks g:nth-child(2) { animation: intro-spark-glow 2.4s ease-in-out infinite alternate; }
+.intro-scrim.particles-painted .intro-sparks { visibility: hidden; animation-play-state: paused; }
+@keyframes intro-spark-drift { to { transform: translate(-50%, -50%) rotate(360deg); } }
+@keyframes intro-spark-glow { to { opacity: .38; } }
 .skip { position: absolute; bottom: max(33px, env(safe-area-inset-bottom)); left: 50%; translate: -50%; border: 1px solid #b3bfcb4d; color: #d9dee2; border-radius: 99px; padding-inline: 18px; }
 /* Keep the same composited layers from the countdown through the hero fade. */
 .intro-layered :is(.hero-copy, .hero-feature, .hero-actions, .intro-scrim) { will-change: opacity, transform; }

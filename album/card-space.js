@@ -1,8 +1,10 @@
 import { SpatialWorld } from './engine/world.js?v=20261203-p0';
 import { MouseCamera } from './engine/mouse.js?v=20261126-mobile';
-import { MemoryTour, timelineOverview } from './engine/flow.js?v=20261128-overview';
+import { MemoryTour, timelineOverview } from './engine/flow.js?v=20261023-depth1';
 import { finiteSlot } from './engine/spatial.js?v=20261019-library2';
 import { makeBirthdayCards, usePaper } from './card-paper.js?v=7';
+
+export { SpatialWorld };
 
 export function openAlbum(section, greetings, { onReady = () => {}, onFailure = () => {} } = {}) {
   const byId = id => document.getElementById(id);
@@ -14,6 +16,7 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
   const worldButtons = [...section.querySelectorAll('[data-layout]')];
   const view = byId('card-dialog');
   const indexDialog = byId('album-card-index');
+  if (typeof view.showModal !== 'function') throw new Error('This browser has no native card reader dialog');
   const indexButton = byId('album-index');
   const modeViews = new Map();
   const touchScreen = matchMedia('(pointer: coarse)').matches;
@@ -78,6 +81,9 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
     cancelAnimationFrame(frame);
     frame = 0;
     dialogEvents.abort();
+    if (view.open) view.close();
+    if (indexDialog.open) indexDialog.close();
+    document.body.classList.remove('card-open');
     dock.hidden = tourPanel.hidden = indexButton.hidden = true;
     controls?.dispose();
     world?.dispose();
@@ -85,19 +91,22 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
     controls = world = null;
   }
 
-  function fallback(error) {
+  function fallback(error, phase) {
     dispose();
-    onFailure(error);
+    onFailure(error, phase);
   }
 
   try {
-    world = new SpatialWorld(stage, openCard, { touchScreen });
-    controls = new MouseCamera(world.canvas, world.camera, (x, y) => world.pick(x, y));
+    world = new SpatialWorld(stage, { touchScreen });
+    const hitTest = (x, y) => world.pickIndex(x, y);
+    controls = new MouseCamera(world.canvas, world.camera, (x, y, hit = hitTest(x,y)) => {
+      if (hit !== undefined) openCard(hit);
+    }, hitTest);
     world.viewBase = controls.base;
     tour = new MemoryTour(world, controls);
     controls.onManual = () => { tour.interrupt(); world.focusId = null; world.releaseTransition(); };
     world.canvas.setAttribute('aria-label', `三维贺卡，${gestureHint}`);
-    stage.addEventListener('engineerror', event => fallback(event.detail), { once: true, signal: dialogEvents.signal });
+    stage.addEventListener('engineerror', event => fallback(event.detail, 'context-lost'), { once: true, signal: dialogEvents.signal });
     // Let the page scroll into the album before the original wheel-to-dolly control takes over.
     stage.addEventListener('wheel', event => {
       const bounds = section.getBoundingClientRect();
@@ -222,13 +231,13 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
       tour.update(dt);
       controls.update(dt);
       world.update(dt, now);
-      if (!firstFrame && world.renderer.info.render.calls > 0) {
+      if (!firstFrame && world.visible.some(item => item.drawnFrame === world.frame)) {
         firstFrame = true;
         onReady();
       }
       if (now - lastLabel > 130) { updateControls(); lastLabel = now; }
     } catch (error) {
-      fallback(error);
+      fallback(error, world?.shaderError ? 'shader-failure' : 'render-failure');
       return;
     }
     wake();
@@ -238,34 +247,39 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
   }
 
   updateControls();
+  const syncVisibility = () => {
+    if (!world) return;
+    world.cache.setSuspended(transitioning || !visible || document.hidden);
+    if (visible && !transitioning && !document.hidden) wake();
+    else {
+      cancelAnimationFrame(frame);
+      frame = last = 0;
+    }
+  };
+  document.addEventListener('visibilitychange', syncVisibility, { signal: dialogEvents.signal });
+  window.addEventListener('pageshow', syncVisibility, { signal: dialogEvents.signal });
   window.addEventListener('pagehide', event => {
     if (!event.persisted) dispose();
   }, { signal: dialogEvents.signal });
 
   return {
     dispose,
+    diagnostics: () => world?.frameSummary(),
     showControls() {
       if (!world) return;
       byId('album-gesture').textContent = gestureHint;
       dock.hidden = tourPanel.hidden = indexButton.hidden = false;
+      world.cache.enableRefinement();
     },
     setTransitioning(value) {
       transitioning = value;
-      world?.cache.setSuspended(transitioning || !visible);
-      cancelAnimationFrame(frame);
-      frame = last = 0;
-      if(!transitioning)wake();
+      syncVisibility();
     },
     setVisible(value) {
       if (!world) return;
       if (visible && !value) controls.cancel();
       visible = value;
-      world.cache.setSuspended(transitioning || !visible);
-      if (visible) wake();
-      else {
-        cancelAnimationFrame(frame);
-        frame = last = 0;
-      }
+      syncVisibility();
     }
   };
 }

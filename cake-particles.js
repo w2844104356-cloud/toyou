@@ -115,16 +115,23 @@ class CakeParticleRenderer {
       powerPreference: 'default'
     });
     const gl = this.gl;
-    if (!gl || !gl.getContextAttributes()?.stencil) return;
+    if (!gl || !gl.getContextAttributes()?.stencil) {
+      show.record('webgl-unavailable', gl ? 'Stencil buffer unavailable' : 'WebGL 2 context unavailable');
+      this.disable();
+      return;
+    }
     this.canvas.addEventListener('webglcontextlost', () => {
+      if (this.disabled) return;
       // Complete the current animation on Canvas 2D. The next page load can
       // initialize a new context without compiling programs mid-animation.
+      show.record('webgl-context-lost');
       this.disable();
       show.paintedNumber = false;
       show.wake();
     });
     show.canvas.after(this.canvas);
-    try { this.prepare(show); } catch { this.disable(); }
+    try { this.prepare(show); }
+    catch (error) { show.record('webgl-prepare-failed', error); this.disable(); }
   }
 
   prepare(show) {
@@ -163,14 +170,42 @@ class CakeParticleRenderer {
     this.ready = true;
     this.resize(show);
     // Exercise the actual draw program before the countdown clock starts.
+    if (!this.draw(show, 5, 1) || !this.hasDigitPixels(show)) {
+      throw new Error('WebGL validation did not draw a particle digit');
+    }
     this.draw(show, 5, .5, .92, show.width * .5, show.height * .492, 1, 1, 0, 0, .8, 0, .65);
     gl.flush();
     this.canvas.hidden = true;
   }
 
+  hasDigitPixels(show) {
+    const gl = this.gl;
+    const width = Math.min(this.canvas.width, Math.ceil(146 * this.density));
+    const height = Math.min(this.canvas.height, 24);
+    const center = show.height * .492 - this.surfaceTop;
+    const left = Math.floor((this.canvas.width - width) / 2);
+    const bottom = Math.min(this.canvas.height - height,
+      Math.max(0, Math.round(this.canvas.height - center * this.density - height / 2)));
+    if (!width || !height) return false;
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(left, bottom, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) return false;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return true;
+    return false;
+  }
+
   disable() {
+    if (this.disabled) return;
+    this.disabled = true;
     this.ready = false;
     this.canvas.hidden = true;
+    this.canvas.remove();
+    const gl = this.gl;
+    if (!gl || gl.isContextLost()) return;
+    this.art?.dispose();
+    if (this.data) gl.deleteTexture(this.data);
+    if (this.program) gl.deleteProgram(this.program);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 
   resize(show) {
@@ -187,11 +222,12 @@ class CakeParticleRenderer {
     this.gl.viewport(0, 0, canvas.width, canvas.height);
     this.gl.useProgram(this.program);
     this.gl.uniform4f(this.uniform.viewport, show.width, canvas.height / this.density, this.surfaceTop, this.density);
-    try { this.art.prepare(show, this.density); } catch { this.disable(); }
+    try { this.art.prepare(show, this.density); }
+    catch (error) { show.record('webgl-resize-failed', error); this.disable(); }
   }
 
   draw(show, number, fraction, progress = -1, x = 0, y = 0, scale = 1, cos = 1, sin = 0, time = 0, glow = 0, angle = 0, flame = 0) {
-    if (!this.ready) return false;
+    if (!this.ready || this.gl.isContextLost() || !this.canvas.width || !this.canvas.height) return false;
     const gl = this.gl, u = this.uniform;
     this.canvas.hidden = false;
     gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);

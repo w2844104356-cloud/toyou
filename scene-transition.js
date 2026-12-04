@@ -21,12 +21,32 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     });
   }
 
-  const afterPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  function nextFrame() {
+    return new Promise(resolve => {
+      const frame = requestAnimationFrame(now => { clearTimeout(timer); resolve(now); });
+      const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(performance.now()); }, 100);
+    });
+  }
+  const afterPaint = async () => { await nextFrame(); await nextFrame(); };
+
+  function fadeVeil(keyframes, options) {
+    if (document.hidden || typeof veil.animate !== 'function') return Promise.resolve();
+    const animation = veil.animate(keyframes, options);
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); resolve(); };
+      // An interrupted compositor may never settle Animation.finished.
+      // Commit the requested end state so the veil cannot cover usable content.
+      const timer = setTimeout(() => {
+        try { animation.finish(); } catch { /* Continue when the compositor discarded it. */ }
+        done();
+      }, options.duration + 120);
+      animation.finished.then(done, done);
+    });
+  }
 
   // On first entry a new scene may miss its first compositor deadline.
   // Give it a short, bounded opportunity to present before uncovering it.
   const presented = new WeakSet();
-  const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
   async function waitForDestination(section) {
     if (presented.has(section)) return afterPaint();
     const deadline = performance.now() + 160;
@@ -74,9 +94,9 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
       await afterPaint();
       // Keep the destination eligible for rasterization beneath the cover.
       const covered = .998;
-      if (typeof veil.animate === 'function') await veil.animate([{ opacity: 0 }, { opacity: covered }], {
+      await fadeVeil([{ opacity: 0 }, { opacity: covered }], {
         duration: 245, easing: 'ease-in-out', fill: 'forwards'
-      }).finished;
+      });
 
       // Move the document only while the veil completely covers the viewport.
       if (fromLink && location.hash !== `#${section.id}`) history.pushState(null, '', `#${section.id}`);
@@ -88,9 +108,9 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
       prepareScene(section);
       await waitForDestination(section);
 
-      if (typeof veil.animate === 'function') await veil.animate([{ opacity: covered }, { opacity: 0 }], {
+      await fadeVeil([{ opacity: covered }, { opacity: 0 }], {
         duration: 370, easing: 'cubic-bezier(.22,.7,.38,1)', fill: 'forwards'
-      }).finished;
+      });
     } finally {
       veil.hidden = true;
       veil.classList.remove('is-portal');

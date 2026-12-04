@@ -203,7 +203,7 @@ const night = byId('night');
 let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => link.hasAttribute('aria-current')), cityProgress = 0;
 let cityNeedsResize = true, cityWasVisible = false;
 let album, albumVisible;
-let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline;
+let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline, albumImportNumber = 0;
 let albumInitScheduled = false;
 let portalImage;
 const basicCards = byId('album-basic');
@@ -214,10 +214,17 @@ const basicTrack = basicCards.querySelector('.album-basic-track');
 const albumGesture = byId('album-gesture');
 const albumLog = [];
 const logAlbum = (phase, error) => {
+  if (albumLog.length === 80) albumLog.shift();
   albumLog.push({ phase, ms: Math.round(performance.now()), ...(error ? { error: String(error) } : {}) });
   performance.mark('album:' + phase);
 };
 window.birthdayAlbumDiagnostics = () => albumLog.slice();
+window.birthdayGraphicsDiagnostics = () => ({
+  countdown: { backend: intro.dataset.particles, events: cake.diagnostics.slice(),
+    canvas: [cake.canvas.width, cake.canvas.height], particles: Math.ceil(cake.count / cake.stride) },
+  album: { state: albumState, events: window.birthdayAlbumDiagnostics(), frame: album?.diagnostics() },
+  device: { dpr: devicePixelRatio, cores: navigator.hardwareConcurrency, memoryGiB: navigator.deviceMemory ?? null }
+});
 let sceneTransitionActive = false;
 let cityIdlePending = false;
 let cityPreparation;
@@ -280,6 +287,15 @@ function showAlbumWhenIdle(attempt) {
   logAlbum('3d-visible');
 }
 
+function watchAlbumFrame(attempt) {
+  clearTimeout(albumDeadline);
+  if (albumState !== 'rendering' || !albumVisible || sceneTransitionActive || document.hidden) return;
+  albumDeadline = setTimeout(() => {
+    const render = album?.diagnostics();
+    failAlbum(attempt, 'frame-timeout', JSON.stringify(render ?? { frames: 0 }));
+  }, 4000);
+}
+
 function scheduleAlbumInit() {
   if (!albumVisible || sceneTransitionActive || albumState !== 'downloaded' || albumInitScheduled) return;
   albumInitScheduled = true;
@@ -299,10 +315,11 @@ function scheduleAlbumInit() {
           logAlbum('first-textured-frame');
           showAlbumWhenIdle(attempt);
         },
-        onFailure: error => failAlbum(attempt, 'webgl-failure', error)
+        onFailure: (error, phase) => failAlbum(attempt, phase || 'webgl-failure', error)
       });
       album.setVisible(albumVisible);
       logAlbum('webgl-initialized');
+      watchAlbumFrame(attempt);
     } catch (error) {
       failAlbum(attempt, 'webgl-failure', error);
     }
@@ -311,15 +328,24 @@ function scheduleAlbumInit() {
   else requestAnimationFrame(() => requestAnimationFrame(init));
 }
 
-function startAlbumUpgrade(retry = false) {
+function startAlbumUpgrade() {
+  if (albumState !== 'idle' && albumState !== 'fallback') return;
   const attempt = ++albumAttempt;
+  setAlbumNotice('');
+  if (albumModule) {
+    albumState = 'downloaded';
+    scheduleAlbumInit();
+    return;
+  }
   albumState = 'downloading';
   logAlbum('module-start');
-  setAlbumNotice('可先阅读。三维空间正在准备…');
-  albumDeadline = setTimeout(() => failAlbum(attempt, 'deadline', '3D 未在 4 秒内画出贺卡'), 4000);
-  const url = './album/card-space.js?v=19' + (retry ? '&retry=' + attempt : '');
+  // A slow import cannot block the readable cards or consume the rendering budget.
+  albumDeadline = setTimeout(() => failAlbum(attempt, 'module-timeout', '3D module did not finish loading'), 10000);
+  const url = './album/runtime.js?v=20261204-1' + (albumImportNumber ? '&retry=' + albumImportNumber : '');
+  albumImportNumber++;
   import(url).then(module => {
     if (attempt !== albumAttempt) return;
+    clearTimeout(albumDeadline);
     albumModule = module;
     albumState = 'downloaded';
     logAlbum('module-ready');
@@ -332,6 +358,7 @@ function updateAlbum(visible) {
   albumVisible = visible;
   if (visible && !wasVisible) logAlbum('readable-cards');
   album?.setVisible(visible);
+  if (albumState === 'rendering' && (visible !== wasVisible || !albumDeadline)) watchAlbumFrame(albumAttempt);
   if (!visible || sceneTransitionActive || document.hidden) return;
   if (!portalImage) {
     portalImage = new Image();
@@ -343,7 +370,7 @@ function updateAlbum(visible) {
   if (albumState === 'painted') showAlbumWhenIdle(albumAttempt);
 }
 
-albumRetry.addEventListener('click', () => startAlbumUpgrade(true));
+albumRetry.addEventListener('click', startAlbumUpgrade);
 basicCards.addEventListener('toggle', () => showAlbumWhenIdle(albumAttempt), true);
 basicCards.addEventListener('focusout', () => queueMicrotask(() => showAlbumWhenIdle(albumAttempt)));
 
@@ -426,25 +453,58 @@ window.addEventListener('resize', () => {
 }, { passive: true });
 window.addEventListener('scroll', onScroll, { passive: true });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) {
+    if (albumState === 'rendering') watchAlbumFrame(albumAttempt);
+    return;
+  }
   updateScenes();
+  if (albumState === 'rendering') watchAlbumFrame(albumAttempt);
   cake.wake();
 });
 onResize();
 installSceneTransitions(scenes, byId('scene-veil'), section => {
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
   updateScenes();
+  if (section === albumSection && albumState === 'idle') startAlbumUpgrade();
 }, active => {
   sceneTransitionActive = active;
   cake.pageTurning = active;
   if (!active && cake.visible) cake.wake();
   album?.setTransitioning?.(active);
+  if (albumState === 'rendering') watchAlbumFrame(albumAttempt);
   if (!active) {
     updateAlbum(albumVisible);
     prepareUpcomingCity();
   }
 });
 if (birthdayOpening.active) playIntro(false);
+
+if (new URLSearchParams(location.search).get('compat-debug') === '1') {
+  const report = document.createElement('button');
+  report.type = 'button';
+  report.className = 'bare';
+  report.textContent = '导出图形诊断';
+  report.style.cssText = 'position:fixed;z-index:30;right:12px;top:52px;padding:8px;background:#211b33;color:#fff;border-radius:8px';
+  report.onclick = () => {
+    const data = {
+      ...window.birthdayGraphicsDiagnostics(),
+      browser: navigator.userAgent,
+      viewport: [innerWidth, innerHeight],
+      resources: performance.getEntriesByType('resource').map(entry => ({
+        url: new URL(entry.name).pathname,
+        durationMs: Math.round(entry.duration),
+        bytes: entry.transferSize
+      }))
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'birthday-graphics-diagnostics.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  document.body.append(report);
+}
 
 // Opt-in local diagnostics. Play from the final settled digit.
 if (new URLSearchParams(location.search).get('cake-debug') === '1') {

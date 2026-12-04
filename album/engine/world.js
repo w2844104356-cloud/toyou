@@ -19,17 +19,34 @@ gl_FragColor=vec4(c,alpha);
 }`;
 
 export class SpatialWorld {
-  constructor(host,onPick,{touchScreen=false}={}){
+  constructor(host,{touchScreen=false}={}){
     this.host=host;this.auditVisibility=!touchScreen;
     this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'default'});
+    this.gl=this.renderer.getContext();
+    this.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{
+      const details=[gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment)].filter(Boolean);
+      this.shaderError=new Error(details.join(' | ') || 'Card shader compilation or linking failed');
+    };
     this.renderer.setClearColor(0xf5f4ef,0);this.renderer.outputColorSpace=THREE.SRGBColorSpace;
     this.canvas=this.renderer.domElement;this.canvas.className='space-canvas';this.canvas.setAttribute('aria-label','照片空间，鼠标拖动平移，滚轮前进后退，点击照片查看');host.replaceChildren(this.canvas);
     this.camera=new THREE.PerspectiveCamera(48,1,40,6100);this.camera.position.set(0,0,1650);
-    this.scene=new THREE.Scene();this.geometry=new THREE.PlaneGeometry(1,1);this.cache=new TextureCache(S.textureLimit,Math.min(16,this.renderer.capabilities.getMaxAnisotropy()),texture=>this.renderer.initTexture(texture));
+    this.scene=new THREE.Scene();this.geometry=new THREE.PlaneGeometry(1,1);
+    this.cache=new TextureCache(S.textureLimit,Math.min(16,this.renderer.capabilities.getMaxAnisotropy()),texture=>{
+      this.renderer.initTexture(texture);
+      if (!this.firstTextureUploaded) {
+        const error=this.gl.getError();
+        if (error !== this.gl.NO_ERROR) throw new Error('First card texture upload failed (GL ' + error + ')');
+        this.firstTextureUploaded=true;
+      }
+    });
     this.items=new Map();this.chunks=new Map();this.chunkLife=new ChunkLifetime(S.residentChunks,S.releaseGraceMs);this.layoutCache=new Map();this.photos=[];this.mode='scatter';this.frustum=new THREE.Frustum();this.matrix=new THREE.Matrix4();this.sphere=new THREE.Sphere();this.vector=new THREE.Vector3();this.ray=new THREE.Raycaster();this.pointer=new THREE.Vector2();
     this.lastStream=0;this.lastCell='';this.streamMs=0;this.streamMaxMs=0;this.streams=0;this.visible=[];this.selection=new ContinuousSelection();this.transition=1;this.origin=new THREE.Vector3();this.rebases=0;this.lastStreamPosition=new THREE.Vector3();this.createdChunks=0;this.releasedChunks=0;this.unexpectedDrops=0;this.lastVisible=new Map();this.coldCenterFrames=0;this.interiorAdmissions=0;this.textureDropouts=0;this.previousCandidates=new Set();this.frame=0;this.lastDrawn=new Map();this.visibilityEvents=[];this.visibilityFaultFrames=0;
-    this.outgoing=[];this.focusId=null;this.onPick=onPick;this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.resize();
-    this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.contextLost=true;host.dispatchEvent(new CustomEvent('engineerror',{detail:'显卡上下文已丢失，请刷新页面重新导入照片。'}));});
+    this.outgoing=[];this.focusId=null;this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.resize();
+    this.onContextLost=()=>{
+      this.contextLost=true;
+      host.dispatchEvent(new CustomEvent('engineerror',{detail:'WebGL context lost'}));
+    };
+    this.canvas.addEventListener('webglcontextlost',this.onContextLost);
   }
   resize(){
     const w=this.host.clientWidth,h=this.host.clientHeight;
@@ -301,6 +318,7 @@ export class SpatialWorld {
       if(item.opacity<=.005){this.scene.remove(item.mesh);item.mesh.material.dispose();return false;}return true;
     });
     this.renderer.render(this.scene,this.camera);
+    if (this.shaderError) throw this.shaderError;
     if(!this.auditVisibility)return;
     // Audit the actual draw lifecycle, independent of wanted/inView flags. The old
     // counter could never see an item removed from those very sets by mistake.
@@ -316,8 +334,33 @@ export class SpatialWorld {
     }
     this.lastDrawn=new Map([...this.items.values()].filter(i=>i.drawnFrame===this.frame&&i.opacity>.15).map(i=>[i.key,{position:i.mesh.position.clone(),opacity:i.opacity}]));
   }
-  pick(x,y){const rect=this.canvas.getBoundingClientRect();this.pointer.set((x-rect.left)/rect.width*2-1,-((y-rect.top)/rect.height)*2+1);this.ray.setFromCamera(this.pointer,this.camera);const hits=this.ray.intersectObjects(this.visible.filter(i=>i.opacity>.15).map(i=>i.mesh));if(hits.length)this.onPick(hits[0].object.userData.photo);}
+  pickIndex(x,y){
+    const rect=this.canvas.getBoundingClientRect();
+    this.pointer.set((x-rect.left)/rect.width*2-1,-((y-rect.top)/rect.height)*2+1);
+    this.ray.setFromCamera(this.pointer,this.camera);
+    const hits=this.ray.intersectObjects(this.visible.filter(i=>i.opacity>.15&&i.drawnFrame===this.frame).map(i=>i.mesh));
+    return hits[0]?.object.userData.photo;
+  }
+  frameSummary(){
+    let planned=0, drawn=0;
+    for(const item of this.items.values()){
+      if (!item.wanted || !item.inView || item.depth<=90 || item.depth>=4900) continue;
+      this.vector.copy(item.mesh.position).project(this.camera);
+      if (Math.abs(this.vector.x)>.98 || Math.abs(this.vector.y)>.98) continue;
+      planned++;
+      if (item.drawnFrame===this.frame && this.cache.get(item.photo.id)) drawn++;
+    }
+    return {planned,drawn,frames:this.frame,drawCalls:this.renderer.info.render.calls,
+      textures:this.cache.entries.size,gpuTextures:this.renderer.info.memory.textures,
+      textureFailures:this.cache.failures,refinements:this.cache.refinements,refinementFailures:this.cache.refinementFailures,
+      textureMiB:this.cache.bytes/1048576,buffer:[this.canvas.width,this.canvas.height],dpr:this.renderer.getPixelRatio()};
+  }
   catalogDiagnostics(){return {catalogUpdates:this.catalogUpdates||0,slotBindings:this.slotBindings?.size||0,bindingRevision:this.bindingRevision||0,instances:[...this.items.values()].filter(i=>i.mesh.visible).map(i=>({key:i.key,id:i.photo.id,token:i.token,position:[i.slot.x,i.slot.y,i.slot.z]}))};}
   diagnostics(){return {engineVersion:'20261019-library2',visibilityFaultFrames:this.visibilityFaultFrames,visibilityEvents:[...this.visibilityEvents],mode:this.mode,photos:this.photos.length,sourceIdentities:new Set(this.photos.map(p=>p.id)).size,chunks:this.chunks.size,meshCount:this.items.size,visible:this.visible.length,selectionChanges:this.selection.changes,unexpectedDrops:this.unexpectedDrops,interiorAdmissions:this.interiorAdmissions,coldCenterFrames:this.coldCenterFrames,textureDropouts:this.textureDropouts,createdChunks:this.createdChunks,releasedChunks:this.releasedChunks,textureLoads:this.cache.loads,failedIdentities:this.cache.failed.size,depthBands:[this.visible.filter(i=>i.depth<1400).length,this.visible.filter(i=>i.depth>=1400&&i.depth<3100).length,this.visible.filter(i=>i.depth>=3100).length],visibleDepthRange:this.visible.length?[Math.round(Math.min(...this.visible.map(i=>i.depth))),Math.round(Math.max(...this.visible.map(i=>i.depth)))]:[],selectedSlots:[...this.selection.keys],layoutCache:this.layoutCache.size,streamMs:+this.streamMs.toFixed(2),streamMaxMs:+this.streamMaxMs.toFixed(2),streams:this.streams,textures:this.cache.entries.size,gpuTextures:this.renderer.info.memory.textures,estimatedTextureMiB:+(this.cache.bytes/1048576).toFixed(2),textureLimit:S.textureLimit,pendingTextures:this.cache.pending.size,disposedTextures:this.cache.disposed,textureFailures:this.cache.failures,geometries:this.renderer.info.memory.geometries,drawCalls:this.renderer.info.render.calls,camera:this.camera.position.toArray().map(n=>+n.toFixed(3)),nearMidDuplicates:this.visible.filter(i=>i.distance<S.uniqueRadius).length-new Set(this.visible.filter(i=>i.distance<S.uniqueRadius).map(i=>i.photo.id)).size};}
-  dispose(){this.observer.disconnect();this.clearItems();this.cache.clear();this.geometry.dispose();this.renderer.dispose();}
+  dispose(){
+    this.canvas.removeEventListener('webglcontextlost',this.onContextLost);
+    this.observer.disconnect();this.clearItems();this.cache.clear();this.geometry.dispose();
+    this.renderer.dispose();
+    if (!this.gl.isContextLost()) this.renderer.forceContextLoss();
+  }
 }

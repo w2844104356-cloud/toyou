@@ -113,6 +113,45 @@ function makeCakeGlow(width, height, pixelScale, innerRadius, stops) {
   return image;
 }
 
+function sampleDigit(number) {
+  const sample = document.createElement('canvas');
+  sample.width = 180;
+  sample.height = 220;
+  const ctx = sample.getContext('2d', { willReadFrequently: true });
+  const locations = [];
+  if (ctx) {
+    ctx.font = '200px Georgia';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(number), 90, 111);
+    const { data } = ctx.getImageData(0, 0, 180, 220);
+    for (let y = 6; y < 215; y += 2) {
+      for (let x = 5; x < 175; x += 2) {
+        if (data[(y * 180 + x) * 4 + 3] > 150) locations.push([x - 90, y - 109]);
+      }
+    }
+  }
+  return locations;
+}
+
+function outlineDigit(number) {
+  const segments = ['bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg'];
+  const positions = { a: [-33,-68,33,-68], b: [33,-65,33,-3], c: [33,3,33,65],
+    d: [-33,68,33,68], e: [-33,3,-33,65], f: [-33,-65,-33,-3], g: [-33,0,33,0] };
+  const locations = [];
+  for (const letter of segments[number - 1]) {
+    const [x0,y0,x1,y1] = positions[letter];
+    const horizontal = y0 === y1;
+    for (let j = 0; j <= 32; j++) {
+      for (let edge = -8; edge <= 8; edge += 2) {
+        locations.push([blend(x0,x1,j/32) + (horizontal ? 0 : edge),
+          blend(y0,y1,j/32) + (horizontal ? edge : 0)]);
+      }
+    }
+  }
+  return locations;
+}
+
 class CakeShow {
   constructor(canvas, stage) {
     this.canvas = canvas;
@@ -124,6 +163,8 @@ class CakeShow {
     this.preparedSurface = false;
     this.stage = stage;
     this.number = document.querySelector('#intro-number');
+    this.intro = document.getElementById('intro');
+    this.diagnostics = [];
     this.progressBar = document.querySelector('#intro-progress');
     this.points = cakePoints();
     this.count = this.points.length;
@@ -242,26 +283,18 @@ class CakeShow {
 
   digit(number) {
     if (this.digits.has(number)) return this.digits.get(number);
-    const sample = document.createElement('canvas');
-    sample.width = 180;
-    sample.height = 220;
-    const ctx = sample.getContext('2d', { willReadFrequently: true });
-    ctx.font = '200px Georgia';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(number), 90, 111);
-    const { data } = ctx.getImageData(0, 0, 180, 220);
-    const locations = [];
-    for (let y = 6; y < 215; y += 2) {
-      for (let x = 5; x < 175; x += 2) {
-        if (data[(y * 180 + x) * 4 + 3] > 150) locations.push([x - 90, y - 109]);
-      }
+    let locations;
+    try { locations = sampleDigit(number); }
+    catch (error) { this.record('glyph-read-failed', error); }
+    if (!locations?.length) {
+      locations = outlineDigit(number);
+      this.record('glyph-outline', number);
     }
     const random = seeded(number * 279);
     // Store glyph coordinates once. Viewport changes only affect the projection.
     const position = new Float32Array(this.count * 2);
     for (let i = 0; i < this.count; i++) {
-      const [x, y] = locations[Math.floor(i * locations.length / this.count)] || [0, 0];
+      const [x, y] = locations[Math.floor(i * locations.length / this.count)];
       position[i * 2] = x + random() * 1.6;
       position[i * 2 + 1] = y + random() * 1.6;
     }
@@ -276,6 +309,28 @@ class CakeShow {
       navigator.deviceMemory <= 2 && navigator.hardwareConcurrency <= 4;
     this.stride = this.width < 680 ? (this.constrainedParticles ? 3 : 2) : 1;
     this.particleRenderer = new CakeParticleRenderer(this);
+  }
+
+  record(event, detail) {
+    if (this.diagnostics.length === 60) this.diagnostics.shift();
+    this.diagnostics.push({ event, ms: Math.round(performance.now()), ...(detail != null ? { detail: String(detail) } : {}) });
+  }
+
+  setOpeningBackend(backend) {
+    if (this.intro.dataset.particles !== backend) {
+      this.intro.dataset.particles = backend;
+      this.record('countdown-backend', backend);
+    }
+    this.intro.classList.toggle('particles-painted', backend !== 'svg');
+  }
+
+  drawGpu(...args) {
+    try { return this.particleRenderer?.draw(this, ...args) || false; }
+    catch (error) {
+      this.record('webgl-draw-failed', error);
+      this.particleRenderer.disable();
+      return false;
+    }
   }
 
   startIntro(onTravel, onReveal) {
@@ -300,7 +355,8 @@ class CakeShow {
     this.visualFailed = true;
     this.particleRenderer?.disable();
     this.canvas.hidden = true;
-    document.getElementById('intro').classList.remove('particles-painted');
+    this.setOpeningBackend('svg');
+    this.record('canvas-failed', error);
     console.warn('Birthday particles unavailable', error);
     if (this.mode !== 'countdown') {
       this.mode = 'cake';
@@ -320,7 +376,7 @@ class CakeShow {
         return;
       }
       try { this.initParticles(); }
-      catch (error) { console.warn('WebGL warmup unavailable', error); }
+      catch (error) { this.record('webgl-warmup-failed', error); }
       // Keep the previously painted digit until the next normal animation tick.
       if (this.particleRenderer?.ready) this.paintedNumber = false;
     });
@@ -411,7 +467,6 @@ class CakeShow {
       const fraction = limit((elapsed % digitBeatDuration) / digitTravelDuration);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) {
         this.drawNumber(fraction);
-        if (this.ctx) document.getElementById('intro').classList.add('particles-painted');
       }
       if (fraction === 1) this.scheduleParticleWarmup();
     }
@@ -446,17 +501,22 @@ class CakeShow {
   drawNumber(fraction) {
     this.digitFrame = fraction;
     this.paintedDigit = this.displayed;
-    this.paintedNumber = true;
-    if (!this.ctx) return;
-    if (this.particleRenderer?.draw(this, this.displayed, fraction)) {
+    if (!this.ctx || !this.width || !this.height) {
+      this.setOpeningBackend('svg');
+      return;
+    }
+    if (this.drawGpu(this.displayed, fraction)) {
       if (this.cakeInk) {
         const {x, y, width, height} = this.cakeInk;
         this.ctx.clearRect(x, y, width, height);
         this.cakeInk = null;
       }
-      return;
+      this.setOpeningBackend('webgl2');
+    } else {
+      this.paintNumber(fraction);
+      this.setOpeningBackend('canvas2d');
     }
-    this.paintNumber(fraction);
+    this.paintedNumber = true;
   }
 
   paintNumber(fraction, paint = true) {
@@ -560,7 +620,7 @@ class CakeShow {
     const wishElapsed = this.wishStartedAt === null ? -1 : now - this.wishStartedAt;
     const litProgress = this.relitAt === null ? 1 : limit((now - this.relitAt) / relightDuration);
     const flame = smooth((progress - .70) / .30) * smooth(litProgress);
-    const gpu = this.particleRenderer?.draw(this, this.morphDigit ?? this.displayed ?? 5,
+    const gpu = this.drawGpu(this.morphDigit ?? this.displayed ?? 5,
       this.morphFraction ?? 1, progress, cx, yCenter, scale, cos, sin, phase, glow, angle,
       wishElapsed < 0 ? flame : 0);
     if (!gpu) {

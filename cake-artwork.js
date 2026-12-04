@@ -116,6 +116,12 @@ class CakeArtwork {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, count, 2, 0, gl.RGBA, gl.FLOAT, dust);
   }
 
+  dispose() {
+    for (const sprite of this.sprites ?? []) this.gl.deleteTexture(sprite.texture);
+    this.gl.deleteTexture(this.dust);
+    this.gl.deleteProgram(this.program);
+  }
+
   prepare(show, density) {
     // Round upwards so toolbar resize jitter doesn't rebuild the textures.
     const pixels = Math.max(1, Math.ceil(cakeScale(show.stage.clientWidth, show.stage.clientHeight) * density));
