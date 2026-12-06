@@ -396,6 +396,7 @@ class CakeShow {
     this.startY = this.particleRenderer?.ready ? null : this.particleY;
     this.mode = 'morph';
     this.morphElapsed = 0;
+    this.formationPainted = false;
     this.lastMorphFrame = now;
     this.progressBar.style.transform = 'scaleX(1)';
     this.onTravel();
@@ -641,6 +642,10 @@ class CakeShow {
     this.drawWickSmoke(cx, wickY, scale, wishElapsed);
     this.drawWishMeteor(cx, wickY, scale, wishElapsed, scrollOffset);
     this.drawRelight(cx, wickY, scale, litProgress);
+    if (inTransit && progress > 0 && !this.formationPainted) {
+      this.formationPainted = true;
+      this.intro.dispatchEvent(new Event('cakeFormationStart'));
+    }
   }
 
   fitCakeInk(left, right, top, bottom) {

@@ -13,6 +13,7 @@
     clearTimeout(watchdog);
     overlay.hidden = true;
     document.body.classList.remove('intro-active');
+    overlay.dispatchEvent(new Event('birthday-opening-end'));
     if (fallback) {
       document.getElementById('birthday').classList.add('hero-no-canvas');
       if (onRecover) onRecover();
@@ -53,6 +54,7 @@
     tick();
     tickTimer = setInterval(tick, 100);
     deadline = setTimeout(tick, duration);
+    overlay.dispatchEvent(new Event('birthday-countdown-start'));
   }
   window.birthdayOpening = {
     start, finish, release, elapsed,

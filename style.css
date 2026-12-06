@@ -195,6 +195,22 @@ h2 { font-size: clamp(42px, 5.4vw, 83px); line-height: 1.12; letter-spacing: -.0
 .masthead .replay:hover { background: #bbc4ce1c; }
 .intro-scrim { z-index: 13; position: fixed; inset: 0; overflow: hidden; touch-action: pinch-zoom; background: radial-gradient(ellipse at 50% 46%, #514063db, #1a1428f7 57%, #100d1b 100%); transition: opacity 890ms cubic-bezier(.25,.76,.24,1); }
 .intro-scrim.is-opening { opacity: 0; }
+.music-toggle {
+  --music-slash: linear-gradient(45deg, transparent calc(50% - .75px), #f4dcb2 50%, transparent calc(50% + .75px));
+  position: fixed; z-index: 16; top: calc(max(27px, env(safe-area-inset-top)) + 47px);
+  right: max(14px, env(safe-area-inset-right));
+  min-width: 68px; min-height: 44px; padding: 0 11px 0 31px; border: 1px solid #e5c69185;
+  border-radius: 99px; background-color: #261b36eb; color: #f4e2c4;
+  font-size: 12px; font-weight: 600;
+  box-shadow: 0 3px 14px #100d1b73, 0 0 12px #e5c69116;
+  background-image: var(--music-slash), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f4dcb2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 16.5V6l10-2v10.5'/%3E%3Cellipse cx='6.5' cy='16.5' rx='2.5' ry='1.8'/%3E%3Cellipse cx='16.5' cy='14.5' rx='2.5' ry='1.8'/%3E%3C/svg%3E");
+  background-size: 15px 15px, 21px 21px;
+  background-position: 12px center, 9px center;
+  background-repeat: no-repeat;
+}
+.music-toggle[data-playing] { --music-slash: none; border-color: #f1d3a4c4; }
+.music-toggle:is(:hover, :focus-visible) { background-color: #362744; }
+.music-toggle:focus-visible { outline: 2px solid #f4dcb2; outline-offset: 3px; }
 .intro-rings { position: absolute; top: 49.2%; left: 50%; translate: -50% -50%; width: min(64vmin, 480px); aspect-ratio: 1; border: 1px solid #ebcf9f3e; border-radius: 50%; box-shadow: 0 0 0 15px #88a5c317, 0 0 0 30px #beccda12, inset 0 0 86px #1e13285a; }
 .intro-rings::before, .intro-rings::after { content: ''; position: absolute; border-radius: inherit; }
 .intro-rings::before { inset: -8%; border: 1px dashed #b1c2d34b; animation: countdown-orbit 23s linear infinite; }
@@ -351,6 +367,7 @@ h2 { font-size: clamp(42px, 5.4vw, 83px); line-height: 1.12; letter-spacing: -.0
 }
 @media (max-width: 640px) {
   .masthead { padding: max(14px, env(safe-area-inset-top)) 16px 10px; }
+  .music-toggle { top: calc(max(14px, env(safe-area-inset-top)) + 47px); }
   .wordmark { font-size: 13px; letter-spacing: .01em; gap: 6px; }
   .scene-nav { display: none; }
   .hero { padding: 69px 0 13px; align-content: center; gap: 17px; }
