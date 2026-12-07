@@ -1,5 +1,5 @@
 /*!
- * 生日祝福 · 背景音乐模块（v12）
+ * 生日祝福 · 背景音乐模块（v13）
  * ---------------------------------------------------------------------------
  * 设计目标（与站点既定需求一致，未改动任何视觉/交互模块）：
  *   1. 倒计时期间绝对静音；
@@ -18,6 +18,9 @@
  *     「启动中 / 缓冲中」，绝不永久停留。
  *   - 移动端自动播放授权：首次真实用户手势里解锁同一个 <audio>；
  *     按钮点击时在事件内同步调用 play()；被拒绝则显示「点击播放」。
+ *   - v13：同一个曲子的 AAC（.m4a）与 MP3 两份等价编码，优先 AAC。同样听感下
+ *     AAC 体积约为 MP3 的一半，播放所需的持续网速也从 24 KB/s 降到 8~10 KB/s，
+ *     这是微信里「缓冲中→好一下→又断」的关键（详见 reports 里的 v13 报告）。
  *
  * 调试：地址后加 ?music-debug=1 打开控制台日志；
  *      随时可用 window.__birthdayMusic 查看状态与事件记录。
@@ -26,7 +29,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 'v12';
+  const VERSION = 'v13';
   if (window.__birthdayMusic) return; // 全局唯一实例：重复执行直接退出
 
   const audio = document.getElementById('background-music');
@@ -36,7 +39,14 @@
   const intro = document.getElementById('intro');
   if (!audio || !button || !label || !intro) return;
 
-  const SOURCE = new URL('audio/canon-in-d-major.mp3', document.baseURI).href;
+  // 两份等价音频：AAC 优先（体积小、同样网速下更不容易断），MP3 兜底。
+  // ?v=2 只是为了绕开旧文件的浏览器缓存。
+  const SOURCES = [
+    { url: new URL('audio/canon-in-d-major.m4a?v=2', document.baseURI).href, type: 'audio/mp4' },
+    { url: new URL('audio/canon-in-d-major.mp3?v=2', document.baseURI).href, type: 'audio/mpeg' },
+  ];
+  let sourceIndex = pickSource();
+  let SOURCE = SOURCES[sourceIndex].url;
   const PREFERENCE = 'birthday-background-music';
   const VOLUME = 0.28;
   const START_AT = 0.075;
@@ -88,6 +98,7 @@
   let volumeSupported;
   let disposed = false;
   let pendingSeek = null;
+  let switchedSources = 0;
 
   const events = [];
   const log = (event, details) => {
@@ -210,6 +221,28 @@
   }
 
   /* ------------------------------------------------------------------ 音频元素 */
+
+  // 选一个当前浏览器能播的编码。canPlayType 对容器较宽松，真正的兜底在
+  // handleMediaError 里：解码失败（code 3/4）时切到另一份等价音频。
+  function pickSource() {
+    try {
+      const probe = document.createElement('audio');
+      for (let i = 0; i < SOURCES.length; i++) {
+        if (probe.canPlayType(SOURCES[i].type)) return i;
+      }
+    } catch { /* 忽略，退回第一份 */ }
+    return 0;
+  }
+
+  function switchSource(reason) {
+    if (SOURCES.length < 2) return false;
+    const next = (sourceIndex + 1) % SOURCES.length;
+    if (next === sourceIndex) return false;
+    sourceIndex = next;
+    SOURCE = SOURCES[sourceIndex].url;
+    log('source-switch', { reason, source: SOURCE });
+    return true;
+  }
 
   function attachSource() {
     resource = RESOURCE.LOADING;
@@ -410,7 +443,16 @@
     const code = audio.error ? audio.error.code : 0;
     log('media-error', { code, message: audio.error && audio.error.message });
     resource = RESOURCE.ERROR;
-    // 网络类错误给一次自动重试机会；解码/格式错误直接让用户重试。
+    // 解码失败（3）或格式不支持（4）：换另一份等价音频再试一次。
+    if ((code === 3 || code === 4) && switchedSources < SOURCES.length - 1) {
+      switchedSources++;
+      if (switchSource('media-error-' + code)) {
+        reload();
+        if (want) begin('source-retry');
+        return;
+      }
+    }
+    // 网络类错误给一次自动重试机会；其余错误直接让用户重试。
     if (code === 2 && want && networkRetries < 1) {
       networkRetries++;
       playback = PLAYBACK.PAUSED;
@@ -744,6 +786,7 @@
       return {
         version: VERSION, resource, playback, want, unlocked, countdown, queued,
         preferred: readPreference(), hasPlayed,
+        source: SOURCE.replace(/^.*\//, ''), sourceIndex, switchedSources,
         position: Number.isFinite(audio.currentTime) ? Number(audio.currentTime.toFixed(2)) : null,
         duration: Number.isFinite(audio.duration) ? Number(audio.duration.toFixed(2)) : null,
         readyState: audio.readyState, networkState: audio.networkState,
