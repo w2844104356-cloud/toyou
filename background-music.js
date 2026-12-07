@@ -5,7 +5,7 @@
   const status = document.getElementById('music-status');
   const intro = document.getElementById('intro');
   const debug = new URLSearchParams(location.search).get('music-debug') === '1';
-  const source = 'audio/canon-in-d-major.mp3';
+  const source = new URL('audio/canon-in-d-major.mp3', document.baseURI).href;
   const expectedBytes = 7119559;
   const expectedHash = 'cc874d350607a65ef55cecbb47e3a0feba4fd6d5264618b0f914a62317dd589f';
   const preference = 'birthday-background-music';
@@ -13,20 +13,18 @@
   const volume = .28;
 
   let resource = 'idle';
-  let playback = 'idle';
+  let playback = 'stopped';
   let countdown = !intro.hidden;
   let queued = false;
   let preferred;
   let intent;
   let formationAt;
   let objectURL;
-  let mediaURL;
-  let verifiedFile;
-  let fallbackPending = false;
-  let preparedOnce = false;
-  let controller;
+  let mediaSource;
+  let preferNativeOnRetry = false;
+  let preparation;
+  let nextPreparation = 0;
   let disposed = false;
-  let localRetryUsed = false;
   let hasPlayed = false;
   let resumePosition = firstNoteOffset;
   let volumeSupported;
@@ -50,15 +48,27 @@
 
   function updateControl() {
     const audible = playback === 'playing' || playback === 'stopping';
-    const waiting = playback === 'starting' || playback === 'decoder-wait' ||
-      Boolean(intent && resource !== 'ready' && resource !== 'error');
+    const retry = resource === 'error' || playback === 'error';
+    const loading = Boolean(intent && ['downloading', 'verifying', 'preparing'].includes(resource));
+    const waiting = loading || playback === 'starting' || playback === 'decoder-wait';
     button.dataset.resourceState = resource;
     button.dataset.playbackState = playback;
     button.toggleAttribute('data-playing', audible);
     button.setAttribute('aria-busy', String(waiting));
+    if (retry && !waiting && !countdown) {
+      button.setAttribute('aria-label', '重试背景音乐');
+      label.textContent = '点击重试';
+      return;
+    }
     button.setAttribute('aria-label', queued ? '取消倒计时后播放' :
       audible || waiting ? '关闭背景音乐' : '开启背景音乐');
-    label.textContent = playback === 'decoder-wait' ? '缓冲中' : waiting ? '加载中' : queued ? '已预约' : '音乐';
+    if (playback === 'blocked') {
+      label.textContent = '点击播放';
+    } else if (waiting) {
+      label.textContent = loading ? '加载中' : playback === 'starting' ? '启动中' : '缓冲中';
+    } else {
+      label.textContent = queued ? '已预约' : '音乐';
+    }
   }
 
   function showStatus(message) {
@@ -118,7 +128,7 @@
   }
 
   function rememberPosition() {
-    if (hasPlayed && !audio.seeking && !audio.error) resumePosition = audio.currentTime;
+    if (hasPlayed && audio.readyState >= 1 && !audio.seeking && !audio.error) resumePosition = audio.currentTime;
   }
 
   function stop(next = 'paused') {
@@ -133,17 +143,45 @@
     updateControl();
   }
 
+  function releaseMedia() {
+    audio.removeAttribute('src');
+    audio.load();
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL = mediaSource = undefined;
+  }
+
   function resourceFailed(event, error) {
     if (disposed) return;
     report(event, error);
     resource = 'error';
     stop('error');
-    if (!countdown) showStatus(mediaURL && (!preparedOnce || localRetryUsed) ?
-      '当前浏览器无法解码本地音乐' : '音乐资源未能准备，请点击重试');
+    releaseMedia();
+    if (!countdown) showStatus('音乐暂时无法播放，请点击重试');
   }
 
-  async function verifiedBlob(signal) {
-    const response = await fetch(source, { mode:'same-origin', signal });
+  function deadline(promise, ms, phase, onTimeout) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new DOMException(phase + ' timed out', 'TimeoutError'));
+        onTimeout?.();
+      }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  function guard(run) {
+    if (disposed || preparation !== run || run.abort.signal.aborted)
+      throw new DOMException('Superseded preparation', 'AbortError');
+  }
+
+  async function verifiedBlob(run, signal) {
+    const check = () => {
+      guard(run);
+      if (signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
+    };
+    const response = await fetch(source, {mode:'same-origin', signal});
+    check();
     if (response.status !== 200) throw new Error('Unexpected MP3 HTTP status ' + response.status);
     const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
     if (type && !['audio/mpeg','audio/mp3','audio/x-mp3','application/octet-stream'].includes(type))
@@ -153,66 +191,132 @@
         response.headers.get('Content-Encoding') === 'identity') && Number(length) !== expectedBytes)
       throw new Error('Unexpected MP3 Content-Length ' + length);
     const blob = await response.blob();
+    check();
     if (blob.size !== expectedBytes) throw new Error('Incomplete MP3: ' + blob.size + ' bytes');
     if (!window.crypto?.subtle) throw new Error('SHA-256 verification requires a secure browser context');
     resource = 'verifying';
     updateControl();
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+    const digest = new Uint8Array(await deadline(blob.arrayBuffer().then(buffer => {
+      check();
+      return crypto.subtle.digest('SHA-256', buffer);
+    }), 6000, 'MP3 integrity check'));
+    check();
     const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
     if (hex !== expectedHash) throw new Error('MP3 SHA-256 mismatch');
     return blob.slice(0, blob.size, 'audio/mpeg');
   }
 
-  async function prepare() {
-    if (disposed || mediaURL || (resource !== 'idle' && resource !== 'error')) return;
-    controller = new AbortController();
-    resource = 'downloading';
+  async function attachMedia(url, run) {
+    guard(run);
+    mediaSource = url === source ? 'native' : 'blob';
+    resource = 'preparing';
+    audio.preload = 'auto';
     updateControl();
-    report('download-start');
+    let cleanup = () => {};
     try {
-      const blob = await verifiedBlob(controller.signal);
-      if (disposed) return;
-      verifiedFile = blob;
-      objectURL = URL.createObjectURL(blob);
-      mediaURL = objectURL;
-      resource = 'preparing';
-      audio.preload = 'auto';
-      audio.src = mediaURL;
-      updateControl();
-      report('integrity-verified', undefined, { bytes:blob.size, sha256:expectedHash });
-    } catch (error) {
-      resourceFailed('prepare-failed', error);
-    } finally {
-      controller = undefined;
-    }
+      const metadata = new Promise((resolve, reject) => {
+        const ready = () => {
+          if (preparation !== run || audio.getAttribute('src') !== url || audio.readyState < 1) return;
+          if (!Number.isFinite(audio.duration) || Math.abs(audio.duration - 296.6) > .6)
+            reject(new Error('Unexpected MP3 duration: ' + audio.duration));
+          else {
+            try { audio.currentTime = resumePosition; }
+            catch (error) { report('initial-position-unavailable', error); }
+            resolve();
+          }
+        };
+        const failed = () => {
+          if (preparation === run && audio.getAttribute('src') === url && audio.error)
+            reject(new Error('Local media error ' + audio.error.code));
+        };
+        const abort = () => reject(new DOMException('Preparation cancelled', 'AbortError'));
+        const readinessEvents = ['loadedmetadata', 'loadeddata', 'canplay'];
+        cleanup = () => {
+          for (const event of readinessEvents) audio.removeEventListener(event, ready);
+          audio.removeEventListener('error', failed);
+          run.abort.signal.removeEventListener('abort', abort);
+        };
+        for (const event of readinessEvents) audio.addEventListener(event, ready);
+        audio.addEventListener('error', failed);
+        run.abort.signal.addEventListener('abort', abort, { once: true });
+        audio.src = url;
+        if (mediaSource === 'native') audio.load();
+        ready();
+      });
+      await deadline(metadata, mediaSource === 'native' ? 8000 : 6000, mediaSource + ' media preparation');
+    } finally { cleanup(); }
   }
 
-  function ready() {
-    if (resource !== 'preparing' || !mediaURL || audio.getAttribute('src') !== mediaURL) return;
-    if (!Number.isFinite(audio.duration) || Math.abs(audio.duration - 296.6) > .6) {
-      resourceFailed('invalid-duration', new Error('Unexpected MP3 duration: ' + audio.duration));
-      return;
+  async function prepare(allowNativeGesture = false) {
+    if (disposed || preparation || (resource !== 'idle' && resource !== 'error')) return;
+    const run = {id: ++nextPreparation, abort: new AbortController()};
+    preparation = run;
+    try {
+      if (!preferNativeOnRetry) {
+        resource = 'downloading';
+        updateControl();
+        report('download-start', undefined, {attempt: run.id});
+        const download = new AbortController();
+        const abortDownload = () => download.abort();
+        run.abort.signal.addEventListener('abort', abortDownload, {once:true});
+        try {
+          const file = await deadline(verifiedBlob(run, download.signal), 18000, 'MP3 complete download and verification', abortDownload);
+          guard(run);
+          objectURL = URL.createObjectURL(file);
+          report('integrity-verified', undefined, {bytes:file.size, sha256:expectedHash});
+          await attachMedia(objectURL, run);
+        } catch (error) {
+          guard(run);
+          report('complete-source-failed', error);
+          if (objectURL) releaseMedia();
+        } finally {
+          abortDownload();
+          run.abort.signal.removeEventListener('abort', abortDownload);
+        }
+      }
+      const retryingWithNative = preferNativeOnRetry;
+      preferNativeOnRetry = false;
+      if (!objectURL) {
+        report('native-fallback');
+        const attached = attachMedia(source, run);
+        if (retryingWithNative && allowNativeGesture) startIfReady(true);
+        await attached;
+      }
+      guard(run);
+      resource = 'ready';
+      performance.mark('birthday-music-ready');
+      report('resource-ready', undefined, {source:mediaSource});
+      updateControl();
+      startIfReady();
+    } catch (error) {
+      if (preparation === run && !disposed) {
+        preferNativeOnRetry = mediaSource === 'native';
+        resourceFailed('prepare-failed', error);
+      }
+    } finally {
+      run.abort.abort();
+      if (preparation === run) {
+        preparation = undefined;
+        updateControl();
+      }
     }
-    try { audio.currentTime = resumePosition; }
-    catch (error) { report('initial-position-unavailable', error); }
-    resource = 'ready';
-    preparedOnce = true;
-    verifiedFile = undefined;
-    performance.mark('birthday-music-ready');
-    report('resource-ready');
-    updateControl();
-    startIfReady();
   }
 
   function playbackFailed(error) {
     const blocked = error.name === 'NotAllowedError';
     report('play-failed', error);
+    if (!blocked && mediaSource === 'blob') {
+      preferNativeOnRetry = true;
+      resourceFailed('local-playback-failed', error);
+      return;
+    }
     stop(blocked ? 'blocked' : 'error');
     showStatus(blocked ? '点击「音乐」开启声音' : '本机音频暂时无法播放，请点击重试');
   }
 
-  function startIfReady() {
-    if (countdown || !intent || resource !== 'ready' || disposed ||
+  function startIfReady(allowNativeGesture = false) {
+    const nativeGesture = allowNativeGesture && mediaSource === 'native' && resource === 'preparing';
+    if (countdown || !intent || (resource !== 'ready' && !nativeGesture) || disposed ||
         playback === 'starting' || playback === 'playing') return;
     const reason = intent;
     intent = undefined;
@@ -239,8 +343,8 @@
       };
       startupTimer = setTimeout(() => {
         if (token === attempt && playback === 'starting')
-          playbackFailed(new DOMException('Local decoder did not begin playback', 'TimeoutError'));
-      }, 12000);
+          playbackFailed(new DOMException('Media did not begin playback', 'TimeoutError'));
+      }, 8000);
       if (confirmation?.then) confirmation.then(confirm, error => {
         if (token === attempt) playbackFailed(error);
       });
@@ -250,7 +354,7 @@
     }
   }
 
-  function requestPlay(reason) {
+  function requestPlay(reason, allowNativeGesture = false) {
     if (countdown || disposed) return;
     showStatus('');
     if (playback === 'stopping' && !audio.paused) {
@@ -260,17 +364,7 @@
       return;
     }
     intent = reason;
-    if (resource === 'error' && mediaURL) {
-      if (!preparedOnce || localRetryUsed) {
-        intent = undefined;
-        showStatus('当前浏览器无法解码本地音乐');
-        updateControl();
-        return;
-      }
-      localRetryUsed = true;
-      resource = 'preparing';
-      audio.load();
-    } else prepare();
+    prepare(allowNativeGesture);
     updateControl();
     startIfReady();
   }
@@ -296,11 +390,10 @@
       showStatus('');
     } else {
       savePreference('on');
-      requestPlay('switch');
+      requestPlay('switch', event.isTrusted);
     }
   }, true);
 
-  audio.addEventListener('loadedmetadata', ready);
   audio.addEventListener('timeupdate', rememberPosition);
   audio.addEventListener('playing', () => {
     clearTimeout(decoderTimer);
@@ -313,6 +406,7 @@
   });
   audio.addEventListener('waiting', () => {
     report('native-waiting', undefined, { seeking:audio.seeking });
+    if (playback === 'decoder-wait') return;
     clearTimeout(decoderTimer);
     if (playback !== 'playing' || audio.seeking || audio.paused) return;
     const position = audio.currentTime;
@@ -321,6 +415,11 @@
           audio.currentTime - position > .12 || audio.duration - position < .3) return;
       playback = 'decoder-wait';
       updateControl();
+      const token = attempt;
+      decoderTimer = setTimeout(() => {
+        if (token === attempt && playback === 'decoder-wait')
+          playbackFailed(new DOMException('Local media stopped making progress', 'TimeoutError'));
+      }, 8000);
       showStatus('本机音频解码暂时等待');
     }, 300);
   });
@@ -346,57 +445,11 @@
       requestPlay('loop');
     }
   });
-  async function tryCachedSource() {
-    if (fallbackPending) return;
-    fallbackPending = true;
-    try {
-      const workerURL = new URL('music-cache-worker.js', location.href).href;
-      const endpoint = new URL('audio/verified-canon.mp3', workerURL).href;
-      if (!navigator.serviceWorker || !window.caches) throw new Error('Local media cache is unavailable');
-      if (navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL !== workerURL)
-        throw new Error('A different service worker controls this page');
-      const cache = await caches.open('birthday-verified-music-v1');
-      await cache.put(endpoint, new Response(verifiedFile, { headers:{'Content-Type':'audio/mpeg'} }));
-      await navigator.serviceWorker.register(workerURL);
-      await new Promise((resolve, reject) => {
-        const worker = navigator.serviceWorker;
-        const done = () => {
-          if (worker.controller?.scriptURL !== workerURL) return;
-          clearTimeout(timer);
-          worker.removeEventListener('controllerchange', done);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          worker.removeEventListener('controllerchange', done);
-          reject(new Error('Verified media cache did not take control'));
-        }, 7000);
-        worker.addEventListener('controllerchange', done);
-        done();
-      });
-      if (disposed) return;
-      mediaURL = endpoint;
-      audio.src = mediaURL;
-      URL.revokeObjectURL(objectURL);
-      objectURL = undefined;
-      report('verified-cache-attached');
-    } catch (error) {
-      verifiedFile = undefined;
-      resourceFailed('local-fallback-unavailable', error);
-    } finally {
-      fallbackPending = false;
-    }
-  }
-
   audio.addEventListener('error', () => {
-    if (!audio.error || disposed) return;
-    if (resource === 'preparing' && verifiedFile && mediaURL === objectURL && audio.error.code === 4) {
-      report('blob-decoder-rejected', audio.error);
-      tryCachedSource();
-      return;
-    }
-    verifiedFile = undefined;
-    resourceFailed('local-media-error',
-      { name:'MediaError-' + audio.error.code, message:audio.error.message || 'Local media decoder error' });
+    if (!audio.error || disposed || resource !== 'ready') return;
+    preferNativeOnRetry = mediaSource === 'blob';
+    resourceFailed('local-media-error', {name: 'MediaError-' + audio.error.code,
+      message: audio.error.message || 'Local media decoder error'});
   });
   document.addEventListener('visibilitychange', () => {
     report('visibility-change');
@@ -405,19 +458,15 @@
   window.addEventListener('pagehide', event => {
     if (event.persisted) return;
     disposed = true;
-    controller?.abort();
-    if (objectURL) {
-      audio.removeAttribute('src');
-      URL.revokeObjectURL(objectURL);
-      objectURL = undefined;
-    }
+    preparation?.abort.abort();
+    releaseMedia();
   });
 
   function endCountdown() {
     if (!countdown) return;
     countdown = false;
     queued = false;
-    playback = 'paused';
+    playback = 'stopped';
     showStatus('');
     updateControl();
   }
@@ -426,7 +475,7 @@
     countdown = true;
     queued = false;
     formationAt = undefined;
-    stop('idle');
+    stop('stopped');
     showStatus('');
   });
   intro.addEventListener('cakeFormationStart', () => {
@@ -440,6 +489,6 @@
 
   updateControl();
   button.hidden = false;
-  if ((!location.hash || location.hash === '#birthday') && readPreference() !== 'off') prepare();
+  if (readPreference() !== 'off') prepare();
 })();
 
