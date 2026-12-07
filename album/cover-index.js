@@ -5,7 +5,7 @@ export const covers = new Map([
     "card-01.webp"
   ],
   [
-    "[\"今天偏爱你\",{\"light\":\"#f1e9f7\",\"shade\":\"#cdb9df\",\"ink\":\"#503d67\",\"symbol\":\"☾\",\"frame\":\"arch\"},504,420]",
+    "[\"把今天拍下来\",{\"light\":\"#f1e9f7\",\"shade\":\"#cdb9df\",\"ink\":\"#503d67\",\"symbol\":\"☾\",\"frame\":\"arch\"},504,420]",
     "card-02.webp"
   ],
   [
