@@ -387,11 +387,11 @@
     <div class="intro-track" aria-hidden="true"><i id="intro-progress"></i></div>
     <button class="bare skip" type="button" id="skip-intro">跳过倒计时</button>
   </div>
-  <audio id="background-music" preload="none" loop hidden></audio>
-  <button class="music-toggle" id="music-toggle" type="button" aria-label="开启背景音乐" hidden><span id="music-toggle-label">音乐</span></button>
+  <audio id="background-music" preload="auto" loop playsinline hidden></audio>
+  <button class="music-toggle" id="music-toggle" type="button" aria-label="开启背景音乐" aria-pressed="false"><span id="music-toggle-label">音乐</span></button>
   <p class="music-status" id="music-status" role="status"></p>
   <canvas class="cake-canvas" id="cake-canvas" aria-hidden="true"></canvas>
   <div class="scene-veil" id="scene-veil" aria-hidden="true" hidden></div>
-  <script src="background-music.js?v=10" async></script>
+  <script src="background-music.js?v=12" async></script>
 </body>
 </html>
