@@ -3,7 +3,14 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   const nightStart = scenes.length - 2;
   const openingScenes = scenes.slice(0, nightStart);
   const localInput = '#album-stage .space-canvas, .album-basic-track, input, textarea, select, [contenteditable]';
-  let running = false;
+  const covered = .998;
+  const transitionLimit = 1600;
+  const recoveryFade = 145;
+  const presented = new WeakSet();
+  const debug = new URLSearchParams(location.search).get('scene-debug') === '1';
+  const records = [];
+  const longTasks = [];
+  let active;
   let lastWheel = -Infinity;
   let settleTimer;
   let swipe;
@@ -13,6 +20,39 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   const canNavigate = () => !document.body.classList.contains('intro-active') && !document.body.classList.contains('card-open');
   const requiresLink = index => scenes[index]?.hasAttribute('data-manual-navigation');
   const scrollInstantly = top => window.scrollTo({ top, behavior: 'instant' });
+  function remember(list, value) {
+    list.push(value);
+    if (list.length > 120) list.shift();
+  }
+
+  if (debug) {
+    const hasLongTasks = window.PerformanceObserver?.supportedEntryTypes?.includes('longtask') ?? false;
+    if (hasLongTasks) {
+      const observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) remember(longTasks, {
+          at: entry.startTime, duration: entry.duration
+        });
+      });
+      observer.observe({ type: 'longtask' });
+    }
+    document.addEventListener('webglcontextlost', event => {
+      active?.events.push({ type: event.type, at: performance.now(), element: event.target.id });
+    }, true);
+    document.addEventListener('error', event => {
+      const url = event.target.currentSrc || event.target.src || event.target.href;
+      if (url) active?.events.push({ type: 'resource-error', at: performance.now(), url });
+    }, true);
+    window.birthdaySceneTransitions = () => ({
+      state: active?.state ?? 'IDLE',
+      supportsLongTasks: hasLongTasks,
+      records: records.map(record => ({
+        ...record,
+        longTasks: longTasks.filter(task => task.at < record.endedAt &&
+          task.at + task.duration >= record.startedAt)
+      }))
+    });
+  }
+
   function queueGestureScroll(top) {
     gestureTop = top;
     if (!gestureFrame) gestureFrame = requestAnimationFrame(() => {
@@ -21,43 +61,81 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     });
   }
 
-  function nextFrame() {
+  // One cancellable wait at a time per transition. Its deadline uses wall time.
+  function wait(tx, limit, subscribe) {
     return new Promise(resolve => {
-      const frame = requestAnimationFrame(now => { clearTimeout(timer); resolve(now); });
-      const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(performance.now()); }, 100);
-    });
-  }
-  const afterPaint = async () => { await nextFrame(); await nextFrame(); };
-
-  function fadeVeil(keyframes, options) {
-    if (document.hidden || typeof veil.animate !== 'function') return Promise.resolve();
-    const animation = veil.animate(keyframes, options);
-    return new Promise(resolve => {
-      const done = () => { clearTimeout(timer); resolve(); };
-      // An interrupted compositor may never settle Animation.finished.
-      // Commit the requested end state so the veil cannot cover usable content.
-      const timer = setTimeout(() => {
-        try { animation.finish(); } catch { /* Continue when the compositor discarded it. */ }
-        done();
-      }, options.duration + 120);
-      animation.finished.then(done, done);
+      let unsubscribe;
+      const finish = result => {
+        if (tx.stopWait !== finish) return;
+        tx.stopWait = null;
+        clearTimeout(timer);
+        unsubscribe?.();
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish('timeout'), limit);
+      tx.stopWait = finish;
+      unsubscribe = subscribe?.(finish);
     });
   }
 
-  // On first entry a new scene may miss its first compositor deadline.
-  // Give it a short, bounded opportunity to present before uncovering it.
-  const presented = new WeakSet();
-  async function waitForDestination(section) {
-    if (presented.has(section)) return afterPaint();
+  function nextFrame(tx) {
+    return wait(tx, 100, done => {
+      const frame = requestAnimationFrame(() => done('frame'));
+      return () => cancelAnimationFrame(frame);
+    });
+  }
+
+  async function waitForPaint(tx, minimum, warmUp = false) {
     const deadline = performance.now() + 160;
-    let previous = await nextFrame();
-    let stable = 0;
-    do {
-      const now = await nextFrame();
-      stable = now - previous <= 36 ? stable + 1 : 0;
+    let frames = 0;
+    let previous = performance.now();
+    while (tx.state === 'TRANSITIONING') {
+      const result = await nextFrame(tx);
+      if (result !== 'frame') return result;
+      const now = performance.now();
+      const gap = now - previous;
+      tx.maxPaintGapMs = Math.max(tx.maxPaintGapMs, gap);
+      frames = warmUp && gap > 36 ? 0 : frames + 1;
       previous = now;
-    } while (stable < 2 && previous < deadline);
-    presented.add(section);
+      if (frames >= minimum || now >= deadline) return 'painted';
+    }
+  }
+
+  function note(tx, stage, error) {
+    if (debug) tx.events.push({ type: stage, at: performance.now(), message: String(error) });
+  }
+
+  function cancelFade(tx) {
+    const animation = tx.animation;
+    tx.animation = null;
+    try {
+      animation?.cancel();
+    } catch (error) {
+      // A discarded animation must not leave its forwards fill above the page.
+      veil.style.setProperty('display', 'none', 'important');
+      note(tx, 'animation-cleanup', error);
+    }
+  }
+
+  async function fadeVeil(tx, from, to, duration, easing) {
+    const startedAt = performance.now();
+    tx.animation = veil.animate([{ opacity: from }, { opacity: to }], {
+      duration, easing, fill: 'forwards'
+    });
+    const result = await wait(tx, duration + 200, done => {
+      tx.animation.finished.then(() => done('finished'), () => done('cancelled'));
+    });
+    tx.animationMs += performance.now() - startedAt;
+    // A compositor can reach the endpoint without dispatching its completion notification.
+    const reachedEnd = tx.state === 'TRANSITIONING' && result === 'timeout' &&
+      Math.abs(Number(getComputedStyle(veil).opacity) - to) < .005;
+    if (tx.state === 'TRANSITIONING' && (result === 'finished' || reachedEnd)) {
+      if (reachedEnd) note(tx, 'animation-end-observed', tx.phase);
+      veil.style.opacity = to;
+      cancelFade(tx);
+      return 'finished';
+    }
+    return result;
   }
 
   function currentScene() {
@@ -79,46 +157,157 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     return direction > 0 ? bottom - screenHeight() : -top;
   }
 
-  async function moveTo(section, { fromLink = false, alignEnd = false, portal = false } = {}) {
-    if (running || !canNavigate()) return;
-    running = true;
-    cancelAnimationFrame(gestureFrame);
-    gestureFrame = 0;
-    window.clearTimeout(settleTimer);
-    scrollInstantly(window.scrollY);
-    veil.classList.toggle('is-portal', portal);
-    veil.hidden = false;
-
+  function commit(tx) {
+    if (tx.committed) return;
+    const { section, fromLink, alignEnd } = tx;
+    const hash = `#${section.id}`;
+    if (fromLink && location.hash !== hash) {
+      try {
+        history.pushState(null, '', hash);
+      } catch (error) {
+        note(tx, 'history', error);
+        location.hash = hash;
+      }
+    }
     try {
-      setTransitioning(true);
-      await afterPaint();
-      // Keep the destination eligible for rasterization beneath the cover.
-      const covered = .998;
-      await fadeVeil([{ opacity: 0 }, { opacity: covered }], {
-        duration: 245, easing: 'ease-in-out', fill: 'forwards'
-      });
-
-      // Move the document only while the veil completely covers the viewport.
-      if (fromLink && location.hash !== `#${section.id}`) history.pushState(null, '', `#${section.id}`);
       const { top, bottom } = section.getBoundingClientRect();
       scrollInstantly(window.scrollY + (alignEnd ? bottom - screenHeight() : top));
-      section.querySelector('h1, h2').focus({ preventScroll: true });
-
-      // Navigation only presents the ready DOM. Optional decoration loads independently.
-      prepareScene(section);
-      await waitForDestination(section);
-
-      await fadeVeil([{ opacity: covered }, { opacity: 0 }], {
-        duration: 370, easing: 'cubic-bezier(.22,.7,.38,1)', fill: 'forwards'
-      });
-    } finally {
-      veil.hidden = true;
-      veil.classList.remove('is-portal');
-      veil.getAnimations?.().forEach(animation => animation.cancel());
-      running = false;
-      setTransitioning(false);
+    } catch (error) {
+      note(tx, 'scroll', error);
+      section.scrollIntoView({ block: alignEnd ? 'end' : 'start', behavior: 'instant' });
+    }
+    tx.committed = true;
+    tx.committedAt = performance.now();
+    try {
+      section.querySelector('h1, h2')?.focus({ preventScroll: true });
+    } catch (error) {
+      note(tx, 'focus', error);
     }
   }
+
+  function prepare(tx) {
+    try {
+      prepareScene(tx.section);
+    } catch (error) {
+      note(tx, 'optional-scene-preparation', error);
+    }
+  }
+
+  function finish(tx) {
+    if (active !== tx) return;
+    if (tx.state !== 'FALLBACK') tx.state = 'COMPLETED';
+    // Release ownership before calling browser animation APIs or scene code.
+    active = null;
+    clearTimeout(tx.deadline);
+    tx.stopWait?.('stopped');
+    veil.hidden = true;
+    veil.classList.remove('is-portal');
+    cancelFade(tx);
+    veil.style.removeProperty('opacity');
+    veil.style.removeProperty('transition');
+    try {
+      setTransitioning(false);
+    } catch (error) {
+      note(tx, 'resume-scene', error);
+    }
+    if (debug) {
+      const endedAt = performance.now();
+      remember(records, {
+        from: tx.from, to: tx.section.id, state: tx.state, phase: tx.phase,
+        reason: tx.reason, startedAt: tx.startedAt, committedAt: tx.committedAt ?? null, endedAt,
+        durationMs: endedAt - tx.startedAt, animationMs: tx.animationMs,
+        maxPaintGapMs: tx.maxPaintGapMs, events: tx.events
+      });
+    }
+  }
+
+  async function recover(tx, reason, immediate = false) {
+    if (active !== tx) return;
+    if (tx.state === 'FALLBACK') {
+      if (immediate) finish(tx);
+      return;
+    }
+    tx.state = 'FALLBACK';
+    tx.reason = reason;
+    tx.stopWait?.('stopped');
+    try {
+      const opacity = Number(getComputedStyle(veil).opacity);
+      veil.style.opacity = opacity;
+      cancelFade(tx);
+      if (!tx.committed) {
+        commit(tx);
+        prepare(tx);
+      }
+      if (!immediate && !document.hidden && opacity > .01) {
+        // A short CSS fade can still uncover the page if WAAPI was interrupted.
+        void veil.offsetWidth;
+        veil.style.transition = `opacity ${recoveryFade}ms ease-out`;
+        veil.style.opacity = 0;
+        await wait(tx, recoveryFade + 40);
+      }
+    } catch (error) {
+      note(tx, 'recovery', error);
+    } finally {
+      finish(tx);
+    }
+  }
+
+  async function moveTo(section, { fromLink = false, alignEnd = false, portal = false } = {}) {
+    if (active || !canNavigate()) return;
+    const tx = {
+      section, fromLink, alignEnd, state: 'TRANSITIONING', phase: 'start',
+      from: debug ? scenes[currentScene()]?.id : undefined,
+      startedAt: performance.now(), animationMs: 0, maxPaintGapMs: 0, events: []
+    };
+    active = tx;
+    tx.deadline = setTimeout(() => recover(tx, 'transaction-timeout', true), transitionLimit);
+    try {
+      cancelAnimationFrame(gestureFrame);
+      gestureFrame = 0;
+      swipe = null;
+      clearTimeout(settleTimer);
+      scrollInstantly(window.scrollY);
+      veil.style.removeProperty('display');
+      veil.classList.toggle('is-portal', portal);
+      veil.hidden = false;
+      setTransitioning(true);
+      if (document.hidden) return recover(tx, 'document-hidden', true);
+      if (typeof veil.animate !== 'function') return recover(tx, 'animation-unavailable');
+      const opening = await waitForPaint(tx, 2);
+      if (tx.state !== 'TRANSITIONING') return;
+      if (opening !== 'painted') note(tx, 'opening-frame-wait', opening);
+
+      tx.phase = 'cover';
+      const cover = await fadeVeil(tx, 0, covered, 245, 'ease-in-out');
+      if (tx.state !== 'TRANSITIONING') return;
+      if (cover !== 'finished') return recover(tx, `cover-${cover}`);
+
+      tx.phase = 'destination';
+      commit(tx);
+      // Scroll exposes real HTML immediately. Decoration is optional.
+      prepare(tx);
+      const painted = await waitForPaint(tx, presented.has(section) ? 2 : 3, !presented.has(section));
+      if (tx.state !== 'TRANSITIONING') return;
+      if (painted === 'painted') presented.add(section);
+      else note(tx, 'destination-frame-wait', painted);
+
+      tx.phase = 'reveal';
+      const reveal = await fadeVeil(tx, covered, 0, 370, 'cubic-bezier(.22,.7,.38,1)');
+      if (tx.state !== 'TRANSITIONING') return;
+      if (reveal !== 'finished') return recover(tx, `reveal-${reveal}`);
+      finish(tx);
+    } catch (error) {
+      note(tx, tx.phase, error);
+      return recover(tx, `${tx.phase}-exception`);
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && active) recover(active, 'document-hidden', true);
+  });
+  window.addEventListener('pagehide', () => {
+    if (active) recover(active, 'page-hidden', true);
+  });
 
   openingScenes.forEach(section => section.classList.add('has-scene-transition'));
 
@@ -136,7 +325,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   window.addEventListener('wheel', event => {
     if (event.ctrlKey || !canNavigate()) return;
     const now = performance.now();
-    if (running || now - lastWheel < settleDelay) {
+    if (active || now - lastWheel < settleDelay) {
       event.preventDefault();
       event.stopPropagation();
       lastWheel = now;
@@ -147,13 +336,13 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     const distance = delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? screenHeight() : 1);
     if (step(Math.sign(event.deltaY), distance)) {
       event.preventDefault();
-      if (running) lastWheel = now;
+      if (active) lastWheel = now;
     }
   }, { capture: true, passive: false });
 
   window.addEventListener('touchstart', event => {
     swipe = null;
-    if (running || !canNavigate() || event.touches.length !== 1 || (window.visualViewport?.scale ?? 1) > 1) {
+    if (active || !canNavigate() || event.touches.length !== 1 || (window.visualViewport?.scale ?? 1) > 1) {
       return;
     }
     const index = currentScene();
@@ -164,7 +353,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   }, { capture: true, passive: true });
 
   window.addEventListener('touchmove', event => {
-    if (!swipe || running || event.touches.length !== 1) return;
+    if (!swipe || active || event.touches.length !== 1) return;
     const { clientX, clientY } = event.touches[0];
     const rise = swipe.y - clientY;
     if (!swipe.direction) {
@@ -197,11 +386,11 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     const next = event.key === 'PageDown' || event.key === 'ArrowDown' || (space && !event.shiftKey);
     if ((!next && !previous) || event.target.closest(localInput)) return;
     const distance = event.key.startsWith('Arrow') ? 40 : screenHeight() * .9;
-    if (running || step(previous ? -1 : 1, distance, event.repeat)) event.preventDefault();
+    if (active || step(previous ? -1 : 1, distance, event.repeat)) event.preventDefault();
   });
 
   document.addEventListener('click', event => {
-    if (running) {
+    if (active) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -220,9 +409,9 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   // The browser scrollbar can still place the document between sections. Resolve it once the drag ends.
   window.addEventListener('scroll', () => {
     window.clearTimeout(settleTimer);
-    if (running || !canNavigate()) return;
+    if (active || !canNavigate()) return;
     settleTimer = window.setTimeout(() => {
-      if (running || !canNavigate()) return;
+      if (active || !canNavigate()) return;
       const height = screenHeight();
       for (let index = 1; index <= nightStart; index++) {
         const top = scenes[index].getBoundingClientRect().top;

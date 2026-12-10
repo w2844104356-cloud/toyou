@@ -376,6 +376,10 @@ function updateScenes() {
   const positions = scenes.map(scene => scene.getBoundingClientRect());
   const marker = screen * .5;
   const current = positions.findIndex(rect => rect.top <= marker && rect.bottom > marker);
+  // Fractional scroll offsets can leave the previous section a fraction of a pixel on screen.
+  const isVisible = index => positions[index].bottom > 1 && positions[index].top < screen - 1;
+  capsuleMachine.setVisible(isVisible(2));
+  partyRoom.setVisible(isVisible(3));
   if (current !== activeScene && current >= 0) {
     navLinks[activeScene]?.removeAttribute('aria-current');
     navLinks[current]?.setAttribute('aria-current', 'location');
@@ -383,7 +387,6 @@ function updateScenes() {
   }
   night.classList.toggle('is-finale', current === 5);
 
-  const isVisible = index => positions[index].bottom > 0 && positions[index].top < screen;
   const heroWasVisible = cake.visible;
   cake.visible = isVisible(0);
   if (cake.visible) cake.wake();
@@ -392,8 +395,6 @@ function updateScenes() {
     cake.particleRenderer?.clear();
   }
   updateAlbum(isVisible(1));
-  capsuleMachine.setVisible(isVisible(2));
-  partyRoom.setVisible(isVisible(3));
 
   if (isVisible(4) || isVisible(5)) {
     const height = night.getBoundingClientRect().height - screen;
@@ -407,7 +408,7 @@ function updateScenes() {
 }
 
 function onScroll() {
-  if (!scrollFrame) scrollFrame = requestAnimationFrame(updateScenes);
+  if (!sceneTransitionActive && !scrollFrame) scrollFrame = requestAnimationFrame(updateScenes);
 }
 
 function onResize() {
@@ -437,11 +438,14 @@ document.addEventListener('visibilitychange', () => {
 });
 onResize();
 installSceneTransitions(scenes, byId('scene-veil'), section => {
-  if (scrollFrame) cancelAnimationFrame(scrollFrame);
   updateScenes();
   if (section === albumSection && albumState === 'idle') startAlbumUpgrade();
 }, active => {
   sceneTransitionActive = active;
+  if (active && scrollFrame) {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+  }
   cake.pageTurning = active;
   if (!active && cake.visible) cake.wake();
   album?.setTransitioning?.(active);
