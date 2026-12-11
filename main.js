@@ -235,6 +235,11 @@ function failAlbum(attempt, phase, error) {
 
 function loadAlbumRuntime() {
   if (albumModule) return Promise.resolve(albumModule);
+  if (typeof window.BirthdayAlbum?.openAlbum === 'function') {
+    albumModule = window.BirthdayAlbum;
+    logAlbum('module-ready', { source: 'previously loaded runtime' });
+    return Promise.resolve(albumModule);
+  }
   if (albumDownload) return albumDownload;
   const started = performance.now();
   logAlbum('module-start', { source: 'separate album runtime', network: true });
@@ -349,7 +354,7 @@ function startAlbumUpgrade() {
   if (albumState !== 'idle' && albumState !== 'fallback') return;
   const attempt = ++albumAttempt;
   albumState = 'queued';
-  setAlbumNotice('');
+  setAlbumNotice('正在加载三维空间，贺卡可先阅读。');
   if (albumModule) {
     scheduleAlbumInit();
     return;

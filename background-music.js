@@ -99,6 +99,8 @@
   let disposed = false;
   let pendingSeek = null;
   let switchedSources = 0;
+  let handledMediaError;
+  const unsupportedSources = new Set();
 
   const events = [];
   const log = (event, details) => {
@@ -261,11 +263,9 @@
   function reload() {
     try {
       audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
       audio.muted = false;
-      audio.src = SOURCE;
-      audio.load();
+      if (audio.getAttribute('src') !== SOURCE) audio.src = SOURCE;
+      else audio.load();
     } catch (error) {
       log('reload-failed', { message: error && error.message });
       attachSource();
@@ -320,7 +320,7 @@
   }
 
   function begin(reason) {
-    if (disposed) return;
+    if (disposed || unsupportedSources.size === SOURCES.length) return;
     if (countdown) { queued = true; want = true; render(); return; }
     if (typeof reason !== 'string') reason = 'manual';
     if (!audio.getAttribute('src')) attachSource();
@@ -416,8 +416,8 @@
       return;
     }
     try { audio.pause(); } catch { /* 忽略 */ }
-    if (audio.error) {
-      handleMediaError();
+    if (audio.error || name === 'NotSupportedError') {
+      handleMediaError(audio.error, name === 'NotSupportedError' ? 4 : 0);
       return;
     }
     playback = PLAYBACK.ERROR;
@@ -439,11 +439,14 @@
     showStatus('音乐启动超时，请点击重试');
   }
 
-  function handleMediaError() {
-    const code = audio.error ? audio.error.code : 0;
-    log('media-error', { code, message: audio.error && audio.error.message });
+  function handleMediaError(error = audio.error, fallbackCode = 0) {
+    if (error && error === handledMediaError) return;
+    handledMediaError = error;
+    const code = error?.code || fallbackCode;
+    log('media-error', { code, message: error?.message });
     resource = RESOURCE.ERROR;
     // 解码失败（3）或格式不支持（4）：换另一份等价音频再试一次。
+    if (code === 4) unsupportedSources.add(sourceIndex);
     if ((code === 3 || code === 4) && switchedSources < SOURCES.length - 1) {
       switchedSources++;
       if (switchSource('media-error-' + code)) {
@@ -467,7 +470,8 @@
     }
     playback = PLAYBACK.ERROR;
     render();
-    showStatus('音乐暂时无法播放，请点击重试');
+    showStatus(unsupportedSources.size === SOURCES.length ?
+      '背景音乐未能加载或解码，请点击重试' : '音乐暂时无法播放，请点击重试');
   }
 
   function stopPlayback({ reset = false } = {}) {
@@ -576,7 +580,7 @@
   /* ------------------------------------------------------------------ 用户手势与开关 */
 
   function unlock(event) {
-    if (unlocked || unlocking || disposed) return;
+    if (unlocked || unlocking || disposed || unsupportedSources.size === SOURCES.length) return;
     if (event && event.target && button.contains(event.target)) return; // 交给按钮自身的点击逻辑
     if (playback === PLAYBACK.PLAYING) { unlocked = true; return; }
     // 粒子已经开始聚集、音乐本该在响：这一次手势直接把它放出来，而不是先静音试播。
@@ -634,9 +638,9 @@
       showStatus(queued ? '蛋糕开始成形时播放' : '蛋糕成形时保持安静');
       return;
     }
-    const audible = playback === PLAYBACK.PLAYING || playback === PLAYBACK.BUFFERING ||
-      (playback === PLAYBACK.STARTING && !audio.paused && audio.currentTime > 0.2);
-    if (audible) {
+    const requested = playback === PLAYBACK.PLAYING || playback === PLAYBACK.BUFFERING ||
+      playback === PLAYBACK.STARTING;
+    if (requested) {
       savePreference('off');
       stopPlayback();
       showStatus('');
@@ -645,6 +649,12 @@
     savePreference('on');
     showStatus('');
     if (playback === PLAYBACK.ERROR || resource === RESOURCE.ERROR || audio.error) {
+      // MEDIA_ERR_SRC_NOT_SUPPORTED can also be caused by an unavailable
+      // response. Only a deliberate retry starts a new bounded source pass.
+      if (unsupportedSources.size === SOURCES.length) {
+        unsupportedSources.clear();
+        switchedSources = 0;
+      }
       // 上一次失败：彻底重开一次资源请求，再在本次手势内启动。
       reload();
     }

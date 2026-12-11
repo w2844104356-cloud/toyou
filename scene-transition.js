@@ -47,8 +47,8 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
       supportsLongTasks: hasLongTasks,
       records: records.map(record => ({
         ...record,
-        longTasks: longTasks.filter(task => task.at < record.endedAt &&
-          task.at + task.duration >= record.startedAt)
+        longTasks: hasLongTasks ? longTasks.filter(task => task.at < record.endedAt &&
+          task.at + task.duration >= record.startedAt) : null
       }))
     });
   }
@@ -119,23 +119,44 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
 
   async function fadeVeil(tx, from, to, duration, easing) {
     const startedAt = performance.now();
-    tx.animation = veil.animate([{ opacity: from }, { opacity: to }], {
+    const animation = tx.animation = veil.animate([{ opacity: from }, { opacity: to }], {
       duration, easing, fill: 'forwards'
     });
+    // Start on the document timeline immediately. A pending play task may
+    // otherwise wait on the compositor before the opacity curve even begins.
+    const timelineStart = animation.timeline?.currentTime;
+    if (typeof timelineStart === 'number') animation.startTime = timelineStart;
+    const atTimelineEnd = () => animation.playState === 'finished' &&
+      animation.effect?.getComputedTiming().progress === 1;
     const result = await wait(tx, duration + 200, done => {
-      tx.animation.finished.then(() => done('finished'), () => done('cancelled'));
+      const finished = () => done('finished');
+      const cancelled = () => done('cancelled');
+      animation.addEventListener('finish', finished);
+      animation.addEventListener('cancel', cancelled);
+      animation.finished.then(finished, cancelled);
+      return () => {
+        animation.removeEventListener('finish', finished);
+        animation.removeEventListener('cancel', cancelled);
+      };
     });
     tx.animationMs += performance.now() - startedAt;
-    // A compositor can reach the endpoint without dispatching its completion notification.
-    const reachedEnd = tx.state === 'TRANSITIONING' && result === 'timeout' &&
-      Math.abs(Number(getComputedStyle(veil).opacity) - to) < .005;
-    if (tx.state === 'TRANSITIONING' && (result === 'finished' || reachedEnd)) {
-      if (reachedEnd) note(tx, 'animation-end-observed', tx.phase);
+    // WebKit can report stale computed opacity and defer the finish event
+    // after the animation timeline has reached its endpoint.
+    if (tx.state === 'TRANSITIONING' && (result === 'finished' || result === 'timeout') && atTimelineEnd()) {
+      tx.endpoints.push({ phase: tx.phase, signal: result === 'finished' ? 'finish' : 'timeline', at: performance.now() });
       veil.style.opacity = to;
       cancelFade(tx);
       return 'finished';
     }
-    return result;
+    if (debug && tx.state === 'TRANSITIONING') {
+      tx.events.push({
+        type: 'animation-not-complete', phase: tx.phase, at: performance.now(),
+        result, playState: animation.playState, pending: animation.pending,
+        startTime: animation.startTime, currentTime: animation.currentTime,
+        progress: animation.effect?.getComputedTiming().progress
+      });
+    }
+    return result === 'finished' ? 'unconfirmed-endpoint' : result;
   }
 
   function currentScene() {
@@ -195,7 +216,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
 
   function finish(tx) {
     if (active !== tx) return;
-    if (tx.state !== 'FALLBACK') tx.state = 'COMPLETED';
+    if (tx.state === 'TRANSITIONING') tx.state = 'COMPLETED';
     // Release ownership before calling browser animation APIs or scene code.
     active = null;
     clearTimeout(tx.deadline);
@@ -216,7 +237,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
         from: tx.from, to: tx.section.id, state: tx.state, phase: tx.phase,
         reason: tx.reason, startedAt: tx.startedAt, committedAt: tx.committedAt ?? null, endedAt,
         durationMs: endedAt - tx.startedAt, animationMs: tx.animationMs,
-        maxPaintGapMs: tx.maxPaintGapMs, events: tx.events
+        maxPaintGapMs: tx.maxPaintGapMs, events: tx.events, endpoints: tx.endpoints
       });
     }
   }
@@ -257,7 +278,7 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
     const tx = {
       section, fromLink, alignEnd, state: 'TRANSITIONING', phase: 'start',
       from: debug ? scenes[currentScene()]?.id : undefined,
-      startedAt: performance.now(), animationMs: 0, maxPaintGapMs: 0, events: []
+      startedAt: performance.now(), animationMs: 0, maxPaintGapMs: 0, events: [], endpoints: []
     };
     active = tx;
     tx.deadline = setTimeout(() => recover(tx, 'transaction-timeout', true), transitionLimit);
@@ -307,6 +328,12 @@ function installSceneTransitions(scenes, veil, prepareScene, setTransitioning = 
   });
   window.addEventListener('pagehide', () => {
     if (active) recover(active, 'page-hidden', true);
+  });
+  window.addEventListener('popstate', () => {
+    if (!active) return;
+    active.state = 'INTERRUPTED';
+    active.reason = 'history-navigation';
+    finish(active);
   });
 
   openingScenes.forEach(section => section.classList.add('has-scene-transition'));

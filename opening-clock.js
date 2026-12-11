@@ -4,7 +4,10 @@
   const number = document.getElementById('intro-number');
   const progress = document.getElementById('intro-progress');
   const duration = 6000;
+  const animationStallLimit = 4000;
+  const animationHardLimit = 14000;
   let started = 0, active = false, released = false, tickTimer, deadline, watchdog, onExpire, onRecover;
+  let animationStarted, lastAnimationFrame;
   const elapsed = () => Math.min(duration, Math.max(0, Date.now() - started));
   function release(fallback) {
     if (released) return;
@@ -29,12 +32,20 @@
     clearTimeout(deadline);
     progress.style.transform = 'scaleX(1)';
     if (!onExpire) { release(true); return; }
-    // An interrupted graphics callback must not leave the site locked.
-    watchdog = setTimeout(() => release(true), 4000);
+    // Slow drawing can stretch the morph because each frame advances a
+    // bounded step. Watch for a stall without cutting off a moving cake.
+    animationStarted = lastAnimationFrame = performance.now();
+    watchdog = setTimeout(watchAnimation, animationStallLimit);
     try { onExpire(); } catch (error) {
       console.warn('Birthday opening could not animate', error);
       release(true);
     }
+  }
+  function watchAnimation() {
+    const deadline = Math.min(animationStarted + animationHardLimit, lastAnimationFrame + animationStallLimit);
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) release(true);
+    else watchdog = setTimeout(watchAnimation, remaining);
   }
   function tick() {
     if (!active) return;
@@ -62,6 +73,7 @@
   }
   window.birthdayOpening = {
     start, finish, release, elapsed,
+    noteFrame() { if (!active && !released) lastAnimationFrame = performance.now(); },
     get active() { return active; },
     attach(expire, recover) { onExpire = expire; onRecover = recover; }
   };

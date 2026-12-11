@@ -198,6 +198,9 @@ class CakeShow {
     this.paths.forEach((path, i) => this.digitGroups[path.color].indices.push(i));
     this.digitGroups = this.digitGroups.filter(group => group.indices.length);
     this.digits = new Map();
+    this.slowFrames = 0;
+    this.openingFrameAt = null;
+    this.openingDensityCap = 3;
     this.mode = 'cake';
     this.frame = 0;
     this.visible = true;
@@ -255,7 +258,7 @@ class CakeShow {
 
   resizeSurface() {
     const { canvas, ctx, width, height } = this;
-    const density = canvasDensity(width, height);
+    const density = Math.min(canvasDensity(width, height), width <= 640 ? this.openingDensityCap : 3);
     this.surfaceTop = null;
     let surfaceHeight = height;
     if (width <= 640) {
@@ -342,6 +345,8 @@ class CakeShow {
     this.onReveal = onReveal;
     this.visualFailed = false;
     this.particlePrimed = false;
+    this.openingFrameAt = null;
+    this.slowFrames = 0;
     if (this.ctx) this.ctx.clearRect(0, 0, this.width, this.height);
     this.displayed = 5;
     this.digitFrame = -1;
@@ -466,6 +471,7 @@ class CakeShow {
       }
       this.displayed = Math.max(1, 5 - Math.floor(elapsed / digitBeatDuration));
       const fraction = limit((elapsed % digitBeatDuration) / digitTravelDuration);
+      this.adaptOpeningSurface(now, fraction);
       if (this.digitFrame !== fraction || this.paintedDigit !== this.displayed || !this.paintedNumber) {
         this.drawNumber(fraction);
       }
@@ -478,7 +484,8 @@ class CakeShow {
         this.lastMorphFrame = now;
       }
       const progress = this.mode === 'morph' ? limit(this.morphElapsed / cakeTravelDuration) : 1;
-      this.drawCake(now, progress);
+      const painted = this.drawCake(now, progress);
+      if (this.mode === 'morph' && painted) birthdayOpening.noteFrame();
       if (this.mode === 'morph' && progress === 1) {
         this.mode = 'cake';
         this.startX = this.startY = null;
@@ -520,6 +527,23 @@ class CakeShow {
     this.paintedNumber = true;
   }
 
+  adaptOpeningSurface(now, fraction) {
+    if (this.width > 640 || this.height <= 0 || this.openingDensityCap <= 2 ||
+        devicePixelRatio <= 2 || this.particleRenderer?.ready || !this.ctx) return;
+    const previous = this.openingFrameAt;
+    this.openingFrameAt = now;
+    if (previous !== null) {
+      const gap = now - previous;
+      this.slowFrames = gap >= 56 && gap <= 500 ? this.slowFrames + 1 : 0;
+    }
+    if (fraction !== 1 || this.slowFrames < 7) return;
+    // Only resize during a held digit, then paint that digit in this same
+    // callback. Geometry, particle count and the animation clock stay in CSS pixels.
+    this.openingDensityCap = 2;
+    this.resize();
+    this.record('opening-canvas-density', this.ctx.getTransform().a);
+  }
+
   paintNumber(fraction, paint = true) {
     const ctx = this.ctx;
     const digit = this.displayed;
@@ -528,12 +552,10 @@ class CakeShow {
     const spread = Math.min(this.width, this.height);
     const scale = spread * .00245;
     const cx = this.width * .5, cy = this.height * .492;
-    // A glyph extends at most 109 sample units vertically. Include its
-    // initial scatter (.14) and curved travel (.085), plus antialiased edges.
-    const extent = Math.ceil(spread * .50 + 4);
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     if (paint) {
-      ctx.clearRect(cx - extent, cy - extent, extent * 2, extent * 2);
-      this.cakeInk = { x: cx - extent, y: cy - extent, width: extent * 2, height: extent * 2 };
+      const ink = this.cakeInk;
+      if (ink) ctx.clearRect(ink.x, ink.y, ink.width, ink.height);
       ctx.beginPath();
     }
     for (let i = 0; i < this.count; i += this.stride) {
@@ -549,12 +571,24 @@ class CakeShow {
       const py = blend(y0, y, amount) + path.y * arc;
       this.particleX[i] = px;
       this.particleY[i] = py;
-      if (paint && i % 14 === 0 && arc > 1) {
-        ctx.moveTo(px + (x0 - px) * .19, py + (y0 - py) * .19);
-        ctx.lineTo(px, py);
+      if (paint) {
+        left = Math.min(left, px);
+        right = Math.max(right, px);
+        top = Math.min(top, py);
+        bottom = Math.max(bottom, py);
+        if (i % 14 === 0 && arc > 1) {
+          const tailX = px + (x0 - px) * .19, tailY = py + (y0 - py) * .19;
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(px, py);
+          left = Math.min(left, tailX);
+          right = Math.max(right, tailX);
+          top = Math.min(top, tailY);
+          bottom = Math.max(bottom, tailY);
+        }
       }
     }
     if (!paint) return;
+    this.cakeInk = this.fitCakeInk(left, right, top, bottom);
     this.paintTrails();
     for (const group of this.digitGroups) {
       ctx.fillStyle = cakeColors[group.color];
@@ -646,6 +680,7 @@ class CakeShow {
       this.formationPainted = true;
       this.intro.dispatchEvent(new Event('cakeFormationStart'));
     }
+    return true;
   }
 
   fitCakeInk(left, right, top, bottom) {
