@@ -148,6 +148,9 @@ let scrollFrame = 0, resizeTimer = 0, activeScene = navLinks.findIndex(link => l
 let cityNeedsResize = true, cityWasVisible = false;
 let album, albumVisible;
 let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline;
+const albumRuntimeURL = document.currentScript.dataset.albumRuntime;
+let albumDownload;
+let albumDownloads = 0;
 let albumInitScheduled = false;
 let basicScrollUntil = 0, basicScrollTimer, starsPainted;
 let portalImage;
@@ -172,7 +175,9 @@ window.birthdayGraphicsDiagnostics = () => ({
   device: { dpr: devicePixelRatio, cores: navigator.hardwareConcurrency, memoryGiB: navigator.deviceMemory ?? null }
 });
 document.addEventListener('click', event => {
-  if (event.target.closest('a[href="#wishes"]')) logAlbum('T0', { entry: 'link' });
+  if (!event.target.closest('a[href="#wishes"]')) return;
+  logAlbum('T0', { entry: 'link' });
+  if (albumState === 'idle') startAlbumUpgrade();
 }, true);
 let sceneTransitionActive = false;
 let cityIdlePending = false;
@@ -223,9 +228,40 @@ function failAlbum(attempt, phase, error) {
   album?.dispose();
   album = null;
   resetAlbumSurface();
-  logAlbum(phase, error);
+  logAlbum(phase, error instanceof Error ? error.message : error);
   setAlbumNotice('三维空间暂不可用，贺卡可继续阅读。', true);
   prepareUpcomingCity();
+}
+
+function loadAlbumRuntime() {
+  if (albumModule) return Promise.resolve(albumModule);
+  if (albumDownload) return albumDownload;
+  const started = performance.now();
+  logAlbum('module-start', { source: 'separate album runtime', network: true });
+  const url = new URL(albumRuntimeURL, document.baseURI);
+  // Removing a script does not always cancel its HTTP request. Do not join
+  // the abandoned request when the visitor explicitly retries.
+  if (albumDownloads++) url.searchParams.set('retry', String(albumDownloads - 1));
+  albumDownload = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const complete = error => {
+      clearTimeout(deadline);
+      script.onload = script.onerror = null;
+      script.remove();
+      if (error) reject(error);
+      else if (typeof window.BirthdayAlbum?.openAlbum !== 'function') reject(new Error('Album runtime did not initialize'));
+      else resolve(window.BirthdayAlbum);
+    };
+    const deadline = setTimeout(() => complete(new Error('Album runtime download timed out')), 8500);
+    script.onload = () => complete();
+    script.onerror = () => complete(new Error('Album runtime could not load'));
+    script.src = url.href;
+    document.head.append(script);
+  }).then(module => {
+    albumModule = module;
+    logAlbum('module-ready', { durationMs: performance.now() - started });
+  }).finally(() => { albumDownload = null; });
+  return albumDownload;
 }
 
 function showAlbumWhenIdle(attempt, explicit = false) {
@@ -265,7 +301,8 @@ function watchAlbumFrame(attempt) {
 }
 
 function scheduleAlbumInit() {
-  if (!albumVisible || sceneTransitionActive || albumState !== 'queued' || albumInitScheduled) return;
+  if (!albumModule || !albumVisible || sceneTransitionActive || albumState !== 'queued' ||
+      albumInitScheduled || document.hidden) return;
   albumInitScheduled = true;
   // Paint the usable cards first. Construction never runs on the scroll/veil callback.
   const init = () => {
@@ -274,12 +311,6 @@ function scheduleAlbumInit() {
     const attempt = albumAttempt;
     albumState = 'rendering';
     try {
-      if (!albumModule) {
-        const start = performance.now();
-        logAlbum('module-start', { source: 'included in site-runtime.js', network: false });
-        albumModule = createBirthdayAlbumRuntime();
-        logAlbum('module-ready', { durationMs: performance.now() - start });
-      }
       logAlbum('webgl-start');
       logAlbum('T11', { source: 'existing background star canvas', paintedAt: starsPainted ?? null });
       album = albumModule.openAlbum(albumSection, birthdayText.cards, {
@@ -301,16 +332,31 @@ function scheduleAlbumInit() {
       failAlbum(attempt, 'webgl-failure', error);
     }
   };
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(init, { timeout: 900 });
-  else requestAnimationFrame(() => requestAnimationFrame(init));
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(init, { timeout: 200 });
+  else {
+    const frame = requestAnimationFrame(() => {
+      clearTimeout(deadline);
+      setTimeout(init, 0);
+    });
+    const deadline = setTimeout(() => {
+      cancelAnimationFrame(frame);
+      init();
+    }, 150);
+  }
 }
 
 function startAlbumUpgrade() {
   if (albumState !== 'idle' && albumState !== 'fallback') return;
-  ++albumAttempt;
+  const attempt = ++albumAttempt;
   albumState = 'queued';
   setAlbumNotice('');
-  scheduleAlbumInit();
+  if (albumModule) {
+    scheduleAlbumInit();
+    return;
+  }
+  loadAlbumRuntime().then(() => {
+    if (attempt === albumAttempt) scheduleAlbumInit();
+  }).catch(error => failAlbum(attempt, 'module-failure', error));
 }
 
 function updateAlbum(visible) {

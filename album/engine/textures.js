@@ -37,8 +37,10 @@ export class TextureCache {
       check();
     });
   }
-  nextUpload() {
-    this.uploadTurn = this.uploadTurn.then(() => this.uploadFrame());
+  nextUpload(generation) {
+    this.uploadTurn = this.uploadTurn.then(() => {
+      if (generation === this.generation) return this.uploadFrame();
+    });
     return this.uploadTurn;
   }
   setTexture(id, texture, previous) {
@@ -70,7 +72,7 @@ export class TextureCache {
         this.firstHighResolution = true;
         this.trace('T4-HD', { card: id, source: 'original WebP', durationMs: performance.now() - start });
       }
-      await this.nextUpload();
+      await this.nextUpload(generation);
       if (this.generation !== generation || this.entries.get(id) !== previous) return;
       const texture = this.makeTexture(image);
       try { this.setTexture(id, texture, previous); }
@@ -84,13 +86,16 @@ export class TextureCache {
   }
   pump(){
     if (this.uploadSuspended) return;
+    // The GPU queue can upload just one texture per frame. Paint the closest
+    // first cover before asking slower devices to generate the other covers.
+    const decodingLimit = this.entries.size ? 3 : 1;
     for(const [id,photo] of this.needed){
-      if(this.decoding>=3)break;if(this.entries.has(id)&&!this.entries.get(id).stale||this.pending.has(id)||this.failed.has(id))continue;
+      if(this.decoding>=decodingLimit)break;if(this.entries.has(id)&&!this.entries.get(id).stale||this.pending.has(id)||this.failed.has(id))continue;
       this.pending.add(id);this.decoding++;this.loads++;const generation=this.generation,version=this.versions?.get(id)||0;
       this.load(photo).then(async texture=>{
         // Decoders can finish together. Give each GPU upload its own frame
         // while keeping the existing decode concurrency and cache priorities.
-        await this.nextUpload();
+        await this.nextUpload(generation);
         if(generation!==this.generation||version!==(this.versions?.get(id)||0)){this.release({texture});return;}
         // Keep successful warm loads even if a rapid reversal changed their priority.
         if(this.entries.size>=this.limit&&this.needed.has(id))this.evictOne();

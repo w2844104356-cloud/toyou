@@ -4,9 +4,12 @@
   const number = document.getElementById('intro-number');
   const progress = document.getElementById('intro-progress');
   const duration = 6000;
-  let started = 0, active = false, tickTimer, deadline, watchdog, onExpire, onRecover;
+  let started = 0, active = false, released = false, tickTimer, deadline, watchdog, onExpire, onRecover;
   const elapsed = () => Math.min(duration, Math.max(0, Date.now() - started));
   function release(fallback) {
+    if (released) return;
+    // The recovery hook also performs normal teardown and may reenter release().
+    released = true;
     active = false;
     clearInterval(tickTimer);
     clearTimeout(deadline);
@@ -46,6 +49,7 @@
     clearTimeout(deadline);
     clearTimeout(watchdog);
     active = true;
+    released = false;
     started = Date.now();
     overlay.hidden = false;
     overlay.classList.remove('is-opening', 'particles-painted');
@@ -67,6 +71,13 @@
   if (!location.hash || location.hash === '#birthday') start();
   else release(false);
 })();
+
+// These later pages keep their existing styles without blocking the first paint.
+for (const style of document.querySelectorAll('link[data-scene-style]')) {
+  const activate = () => { style.media = 'all'; };
+  if (style.sheet) activate();
+  else style.addEventListener('load', activate, { once: true });
+}
 
 // Native links and text cards remain usable even while the shared application
 // script is still downloading. Bound that wait independently of the application.
