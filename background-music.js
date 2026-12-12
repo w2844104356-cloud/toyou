@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 'v16';
+  const VERSION = 'v17';
   if (window.__birthdayMusic) return;
   const audio = document.getElementById('background-music');
   const button = document.getElementById('music-toggle');
@@ -10,23 +10,25 @@
   const intro = document.getElementById('intro');
   const storageKey = 'birthday-background-music';
   const introPosition = .075;
-  const urls = ['audio/canon-in-d-major.m4a?v=2', 'audio/canon-in-d-major.mp3?v=2']
+  const urls = ['audio/canon-in-d-major.mp3?v=2', 'audio/canon-in-d-major.m4a?v=2']
     .map(path => new URL(path, document.baseURI).href);
-  const preferredSource = audio.canPlayType('audio/mp4') ? 0 : 1;
-  let source = preferredSource;
+  let source = 0;
+  const pending = () => ['loading','retrying','buffering'].includes(phase);
+  const active = () => pending() || phase === 'playing';
+  let resumeOnReturn = false;
   let enabled = true;
   try { enabled = localStorage.getItem(storageKey) !== 'off'; } catch { /* session only */ }
   let countdown = !intro.hidden;
-  let phase = 'paused', generation = 0, startTimer = 0, warmTimer = 0;
+  let phase = 'idle', generation = 0, startTimer = 0, warmTimer = 0;
   let warm = false, warmAttempted = false, message = '';
   let seekTo = null, retryAt = introPosition;
-  let lastAdvance = 0, lastTime = 0, highWater = 0, loadActivity = 0, loadStarted = 0;
+  let bufferedEnd = 0;
+  let lastAdvance = 0, lastTime = 0, lastReady = 0, loadActivity = 0, loadStarted = 0;
   let loopTail = -Infinity, loopRecovered = false;
   const events = [];
   const debug = new URLSearchParams(location.search).has('music-debug');
   function log(event, detail = {}) {
-    const entry = {event, t: performance.now(), phase, position: audio.currentTime,
-      muted:audio.muted, paused:audio.paused, readyState:audio.readyState, ...detail};
+    const entry = {event, t: performance.now(), ...snapshot(), ...detail};
     events.push(entry);
     if (events.length > 500) events.shift();
     if (debug) console.debug('[birthday-music]',entry);
@@ -39,14 +41,14 @@
     phase = next;
     message = detail;
     const live = phase === 'playing' && !audio.paused && !audio.muted;
-    const busy = phase === 'loading' || phase === 'buffering';
+    const busy = pending();
     button.toggleAttribute('data-playing', live);
     button.setAttribute('aria-pressed', String(live));
     button.setAttribute('aria-busy', String(busy));
     button.dataset.playbackState = phase;
-    button.dataset.resourceState = audio.error ? 'error' : audio.readyState >= 1 ? 'ready' : audio.src ? 'loading' : 'idle';
+    button.dataset.resourceState = phase === 'error' || audio.error ? 'error' : audio.readyState >= 2 ? 'ready' : audio.src ? 'loading' : 'idle';
     const caption = countdown ? '音乐' :
-      ({loading:'加载中',buffering:'缓冲中',blocked:'点击播放',error:'点击重试'})[phase] || '音乐';
+      ({retrying:'重试中',loading:'加载中',buffering:'缓冲中',blocked:'点击播放',error:'点击重试'})[phase] || '音乐';
     if (label.textContent !== caption) label.textContent = caption;
     const action = countdown ? (enabled ? '取消蛋糕成形时播放' : '预约蛋糕成形时播放') :
       phase === 'blocked' ? '播放背景音乐' : phase === 'error' ? '重试背景音乐' :
@@ -55,6 +57,7 @@
     if (status.textContent !== detail) status.textContent = detail;
   }
   function invalidate() {
+    resumeOnReturn = false;
     generation++;
     clearTimeout(startTimer);
     clearTimeout(warmTimer);
@@ -70,72 +73,92 @@
     else audio.load();
     log('source',{source:url});
   }
-  function failure(detail, error) {
-    retryAt = audio.currentTime || seekTo || introPosition;
+  function unavailable(reason, error) {
+    if (!enabled || phase === 'error' || phase === 'blocked') return;
+    retryAt = seekTo ?? (audio.currentTime || lastTime || introPosition);
+    log('source-failure',{reason,code:error?.code,name:error?.name,message:error?.message});
     invalidate();
     audio.pause();
     audio.muted = false;
-    render('error',detail);
-    log('error',{detail,code:error?.code,name:error?.name});
+    if (source === 0) {
+      source = 1;
+      if (countdown) attach(retryAt);
+      else start('fallback',retryAt);
+    } else {
+      render('error','两种音源均未能播放，请点击重试');
+    }
   }
   function played() {
-    if (countdown || warm || !enabled || audio.paused || audio.muted || audio.readyState < 2 ||
-        !['loading','buffering'].includes(phase)) return;
-    clearTimeout(startTimer);
+    if (countdown || warm || !enabled || audio.paused || audio.muted || audio.readyState < 3 ||
+        !pending()) return;
     lastAdvance = performance.now();
     lastTime = audio.currentTime;
     render('playing','');
-    log('playing');
+    log('play-confirmed');
   }
-  function checkStart(token) {
-    if (token !== generation || phase !== 'loading') return;
+
+  // Progress can precede metadata. Bound even a stream that trickles indefinitely.
+  function activity() {
+    if (pending()) loadActivity = performance.now();
+  }
+  function check(token) {
+    if (token !== generation || !active()) return;
     const now = performance.now();
-    if (now-loadActivity >= 8000 || now-loadStarted >= 24000) {
-      failure(audio.readyState < 1 ? '音频下载无响应，请点击重试' :
-        audio.readyState < 3 ? '音频数据不足，请点击重试' : '浏览器未开始播放，请点击重试');
-    } else startTimer = setTimeout(() => checkStart(token),500);
-  }
-  function mediaError(error, code = error?.code) {
-    if (!enabled || code === 1 || phase === 'error') return;
-    if (source === 0 && (code === 3 || code === 4)) {
-      const at = audio.currentTime || introPosition;
-      invalidate();
-      source = 1;
-      if (countdown) { attach(at); render('paused',''); }
-      else start('mp3-fallback',at);
-      return;
+    // Native media may keep running while background timeupdate events are throttled.
+    if (phase === 'playing' && audio.currentTime !== lastTime && !audio.paused) {
+      lastTime = audio.currentTime;
+      lastAdvance = now;
     }
-    failure(code === 3 ? '浏览器无法解码，请点击重试' :
-      code === 4 ? '浏览器无法读取音源，请点击重试' : '音频连接中断，请点击重试',error);
+    if (audio.readyState > lastReady) activity();
+    lastReady = audio.readyState;
+    if (phase === 'playing' && now-lastAdvance > 1500) {
+      if (audio.paused) {
+        resumeOnReturn = document.hidden;
+        render('paused','');
+        return;
+      }
+      loadStarted = loadActivity = now;
+      render('buffering','');
+      log('no-advance');
+    }
+    if (pending()) {
+      const idle = phase === 'buffering' ? 16000 : 10000;
+      if (now-loadActivity >= idle || now-loadStarted >= 45000) {
+        unavailable(audio.readyState < 3 ? 'network-timeout' : 'playback-timeout');
+        return;
+      }
+    }
+    startTimer = setTimeout(() => check(token), 1000);
   }
   function start(origin, at = introPosition, force = false) {
     if (countdown || !enabled) return;
     const token = invalidate();
     audio.muted = false;
     try { audio.volume = .28; } catch { /* system volume */ }
-    attach(at,force);
-    highWater = 0;
     loadStarted = loadActivity = performance.now();
-    render('loading','');
+    lastReady = bufferedEnd = 0;
+    attach(at,force);
+    render(origin === 'fallback' ? 'retrying' : 'loading','');
     log('play-request',{origin});
     const rejected = error => {
       if (token !== generation) return;
       if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
         invalidate();
+        audio.pause();
         render('blocked','浏览器需要一次点击，请打开音乐');
-        log('blocked',{name:error.name});
-      } else if (error.name === 'NotSupportedError') mediaError(audio.error,4);
-      else if (error.name !== 'AbortError') failure('音乐无法播放，请点击重试',error);
+        log('blocked',{name:error.name,message:error.message});
+      } else if (error.name === 'AbortError') {
+        log('interrupted',{message:error.message});
+      } else unavailable('play-rejected',audio.error || error);
     };
+    startTimer = setTimeout(() => check(token),1000);
     try {
-      // This call stays in the initiating click for manual starts.
       Promise.resolve(audio.play()).then(() => { if (token === generation) played(); },rejected);
-      startTimer = setTimeout(() => checkStart(token),8000);
     } catch (error) { rejected(error); }
   }
   function seekForOpening() {
-    if (audio.readyState >= 1) {
-      try { audio.currentTime = introPosition; } catch { /* wait for metadata */ }
+    if (audio.readyState >= 3 && audio.currentTime !== introPosition) {
+      try { audio.currentTime = introPosition; } catch (error) { log('seek-failed',{message:error.message}); }
     }
   }
   function warmFromGesture(event, fromSwitch = false) {
@@ -162,7 +185,8 @@
     seekForOpening();
     countdown = false;
     log('formation');
-    if (enabled) start('formation');
+    if (enabled && phase !== 'error') start('formation');
+    else if (enabled) render();
     else render('paused','');
   }
   function recoverLoop(ended) {
@@ -175,6 +199,7 @@
   }
 
   button.addEventListener('click', event => {
+    log('toggle');
     if (countdown) {
       setEnabled(!enabled);
       if (!enabled) { invalidate(); audio.pause(); audio.muted = false; }
@@ -182,7 +207,7 @@
       render('paused', enabled ? '蛋糕成形时播放音乐' : '已关闭背景音乐');
       return;
     }
-    if (['playing','loading','buffering'].includes(phase) && (phase !== 'playing' || !audio.paused)) {
+    if (active() && (phase !== 'playing' || !audio.paused)) {
       setEnabled(false);
       invalidate();
       audio.pause();
@@ -190,22 +215,38 @@
       return;
     }
     setEnabled(true);
-    const retry = phase === 'error';
-    if (retry) source = preferredSource;
+    const retry = phase === 'error' || !!audio.error;
+    if (retry) source = 0;
     start('manual',retry ? retryAt : introPosition,retry);
   });
   audio.addEventListener('loadedmetadata', () => {
-    loadActivity = performance.now();
+    activity();
+    render();
+  });
+  // Seeking on metadata alone can stall WebKit before it has playable frames.
+  audio.addEventListener('canplay', () => {
     if (seekTo !== null) {
-      if (seekTo > 0 && seekTo < audio.duration) audio.currentTime = seekTo;
+      if (seekTo > 0 && seekTo < audio.duration && (seekTo > introPosition || audio.currentTime < seekTo)) {
+        try { audio.currentTime = seekTo; } catch (error) { log('seek-failed',{message:error.message}); }
+      }
       seekTo = null;
     }
     render();
   });
-  audio.addEventListener('progress', () => {
-    const end = audio.buffered.length ? audio.buffered.end(audio.buffered.length-1) : 0;
-    if (end > highWater) { highWater = end; loadActivity = performance.now(); }
-  });
+  for (const event of ['loadstart','loadedmetadata','loadeddata','canplay','progress','playing',
+    'waiting','stalled','suspend','pause','ended','error']) {
+    audio.addEventListener(event, () => {
+      if (event === 'loadeddata' || event === 'canplay') activity();
+      if (event === 'progress' && audio.networkState === 2) {
+        const ranges = audio.buffered;
+        const end = ranges.length ? ranges.end(ranges.length - 1) : 0;
+        // Some engines emit progress heartbeats even after transfer has stopped.
+        if (end > bufferedEnd || (!end && performance.now()-loadStarted < 6500)) activity();
+        bufferedEnd = end;
+      }
+      if (event !== 'progress' || debug) log(event);
+    });
+  }
   audio.addEventListener('playing',played);
   audio.addEventListener('timeupdate', () => {
     if (countdown || warm || audio.paused || audio.muted) return;
@@ -215,40 +256,42 @@
     if (Math.abs(t-lastTime) > .04) {
       lastTime=t;
       lastAdvance=performance.now();
-      if (phase === 'buffering') played();
+      if (phase === 'buffering' && !audio.seeking) played();
     }
   });
-  for (const event of ['waiting','stalled']) audio.addEventListener(event, () => log(event));
   audio.addEventListener('pause', () => {
-    if (!audio.paused || warm || countdown || !['playing','buffering'].includes(phase)) return;
-    if (!recoverLoop(audio.ended)) render('paused','');
+    if (!audio.paused || warm || countdown || !active() || audio.error) return;
+    if (document.hidden) {
+      invalidate();
+      resumeOnReturn = true;
+      render('paused','');
+    } else if (!recoverLoop(audio.ended) && !pending()) {
+      invalidate();
+      render('paused','');
+    }
     log('native-pause');
   });
   audio.addEventListener('ended', () => { if (audio.ended) recoverLoop(true); });
-  audio.addEventListener('error', () => { if (audio.error) mediaError(audio.error); });
-  setInterval(() => {
-    if (!enabled || countdown || document.hidden || audio.paused ||
-        !['playing','buffering'].includes(phase)) return;
-    const waited = performance.now()-lastAdvance;
-    if (waited > 22000) failure('音频缓冲已中断，请点击重试');
-    else if (waited > 1200 && phase === 'playing' && audio.readyState < 3) {
-      render('buffering','');
-      log('buffering');
-    }
-  },300);
-  document.addEventListener('visibilitychange', () => {
-    log('visibility',{hidden:document.hidden});
-    if (document.hidden) return;
-    lastAdvance=performance.now();
-    if (audio.paused && ['playing','buffering'].includes(phase) && !recoverLoop(audio.ended)) render('paused','');
-    else if (!audio.paused && audio.readyState >= 3) played();
+  audio.addEventListener('error', () => {
+    if (audio.error && (active() || countdown)) unavailable('media-error',audio.error);
   });
+  function recheck() {
+    log('visibility',{hidden:document.hidden});
+    if (document.hidden || !enabled || countdown) return;
+    if (resumeOnReturn || (audio.paused && phase === 'playing')) {
+      if (!recoverLoop(audio.ended)) start('foreground');
+    } else if (!audio.paused && audio.readyState >= 3 && audio.currentTime !== lastTime) played();
+  }
+  document.addEventListener('visibilitychange', recheck);
+  window.addEventListener('pageshow', recheck);
   intro.addEventListener('birthday-countdown-start', () => {
     countdown = true;
     warmAttempted = false;
     invalidate();
     audio.pause();
     audio.muted = false;
+    lastTime = 0;
+    loopTail = -Infinity;
     seekForOpening();
     render('paused','');
   });
@@ -258,7 +301,9 @@
   window.addEventListener('click', warmFromGesture, {capture:true,passive:true});
 
   const snapshot = () => ({
-    version:VERSION, playback:phase, countdown, enabled, source:audio.currentSrc,
+    version:VERSION, playback:phase, countdown, enabled, source:audio.src, currentSrc:audio.currentSrc, fallback:source === 1,
+    code:audio.error?.code ?? null, elapsedMs:loadStarted ? performance.now()-loadStarted : null,
+    buffered:Array.from({length:audio.buffered.length},(_,i)=>[audio.buffered.start(i),audio.buffered.end(i)]),
     position:audio.currentTime, duration:Number.isFinite(audio.duration) ? audio.duration : null,
     paused:audio.paused, muted:audio.muted, readyState:audio.readyState, networkState:audio.networkState
   });
