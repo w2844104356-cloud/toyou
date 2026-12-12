@@ -1,35 +1,13 @@
 /*!
- * 生日祝福 · 背景音乐模块（v13）
- * ---------------------------------------------------------------------------
- * 设计目标（与站点既定需求一致，未改动任何视觉/交互模块）：
- *   1. 倒计时期间绝对静音；
- *   2. 金白色粒子开始聚集成蛋糕（cakeFormationStart）时响起卡农；
- *   3. 之后贯穿蛋糕动画、蜡烛、显色、移动、祝福文字，以及第二页星海贺卡；
- *   4. 右上角开关随时可开、可关、可重开；
- *   5. 默认音量 28%，循环播放。
- *
- * 架构（刻意保持最小、最稳）：
- *   - 文档里只有这一个 <audio>，直接播放音频 URL（原生流式播放）。
- *   - 不做 fetch 全量下载、不做 Blob、不做 SHA-256 校验、不做 Web Audio 解码、
- *     不注册 Service Worker。这些做法都会把「响一声」挡在多个异步等待之后，
- *     正是此前「永久加载中 / 断断续续」的来源。
- *   - 资源状态与播放状态彼此独立（见 RESOURCE / PLAYBACK）。
- *   - 每个过渡状态都有硬性时限（见 *TIMEOUT 常量），任何情况下都会退出
- *     「启动中 / 缓冲中」，绝不永久停留。
- *   - 移动端自动播放授权：首次真实用户手势里解锁同一个 <audio>；
- *     按钮点击时在事件内同步调用 play()；被拒绝则显示「点击播放」。
- *   - v13：同一个曲子的 AAC（.m4a）与 MP3 两份等价编码，优先 AAC。同样听感下
- *     AAC 体积约为 MP3 的一半，播放所需的持续网速也从 24 KB/s 降到 8~10 KB/s，
- *     这是微信里「缓冲中→好一下→又断」的关键（详见 reports 里的 v13 报告）。
- *
- * 调试：地址后加 ?music-debug=1 打开控制台日志；
- *      随时可用 window.__birthdayMusic 查看状态与事件记录。
- * ---------------------------------------------------------------------------
+ * 生日祝福 · 五首背景音乐 v14
+ * 同一 audio 使用原生流式播放，卡农沿用 M4A 和 MP3 两种来源。
+ * 倒计时只记录意愿。切歌与恢复必须在用户手势中同步调用 play()。
+ * 使用 ?music-debug=1 或 window.__birthdayMusic 查看状态。
  */
 (() => {
   'use strict';
 
-  const VERSION = 'v13';
+  const VERSION = 'v14';
   if (window.__birthdayMusic) return; // 全局唯一实例：重复执行直接退出
 
   const audio = document.getElementById('background-music');
@@ -41,15 +19,39 @@
 
   // 两份等价音频：AAC 优先（体积小、同样网速下更不容易断），MP3 兜底。
   // ?v=2 只是为了绕开旧文件的浏览器缓存。
-  const SOURCES = [
+  const canon = [
     { url: new URL('audio/canon-in-d-major.m4a?v=2', document.baseURI).href, type: 'audio/mp4' },
     { url: new URL('audio/canon-in-d-major.mp3?v=2', document.baseURI).href, type: 'audio/mpeg' },
   ];
+  const tracks = [
+    ['next-to-you', 'Next to You', 'Øneheart'],
+    ['qing-tian', '晴天', ''],
+    ['what-happened-to-us', 'What Happened to Us', 'Jessica Mauboy & Jay Sean'],
+    ['yin-wei-liao-jie', '因为了解', '汪苏泷'],
+    ['canon-in-d-major', 'Canon in D Major', '']
+  ];
+  const trackKey = 'birthday-track';
+  let selected = 4;
+  try {
+    const remembered = localStorage.getItem(trackKey);
+    const index = tracks.findIndex(([id]) => id === remembered);
+    if (index >= 0) selected = index;
+  } catch { /* Private browsing: keep the in-memory selection. */ }
+  function sourcesFor(index) {
+    return index === 4 ? canon : [{
+      url: new URL('audio/' + tracks[index][0] + '.mp3', document.baseURI).href,
+      type: 'audio/mpeg'
+    }];
+  }
+  const panel = document.getElementById('music-panel');
+  const power = document.getElementById('music-power');
+  const list = document.getElementById('music-list');
+  let sources = sourcesFor(selected);
   let sourceIndex = pickSource();
-  let SOURCE = SOURCES[sourceIndex].url;
+  let source = sources[sourceIndex].url;
   const PREFERENCE = 'birthday-background-music';
   const VOLUME = 0.28;
-  const START_AT = 0.075;
+  let startAt = selected === 4 ? .075 : 0;
 
   // 每个过渡态的最长寿命。它们是「绝不永久卡住」这条承诺的实际保证。
   const START_TIMEOUT = 8000;       // play() 迟迟不开始
@@ -125,13 +127,13 @@
   /* ------------------------------------------------------------------ 状态与界面 */
 
   function render() {
-    const audible = playback === PLAYBACK.PLAYING || playback === PLAYBACK.BUFFERING;
+    const audible = playback === PLAYBACK.PLAYING && !audio.paused && !audio.muted;
     const busy = playback === PLAYBACK.STARTING || playback === PLAYBACK.BUFFERING;
     button.dataset.resourceState = resource;
     button.dataset.playbackState = playback;
     button.toggleAttribute('data-playing', audible);
     button.setAttribute('aria-busy', String(busy));
-    button.setAttribute('aria-pressed', String(audible));
+    power.setAttribute('aria-pressed', String(audible));
 
     let text = '音乐';
     let aria = '开启背景音乐';
@@ -154,7 +156,20 @@
       aria = '关闭背景音乐';
     }
     if (label.textContent !== text) label.textContent = text;
-    button.setAttribute('aria-label', aria);
+    button.setAttribute('aria-label', '选择音乐 · ' + tracks[selected][1]);
+    const scheduled = countdown && readPreference() !== 'off';
+    power.textContent = countdown ? (scheduled ? '取消播放' : '预约播放') :
+      playback === PLAYBACK.ERROR ? '重试' : busy ? '停止' : audible ? '暂停' : '播放';
+    power.setAttribute('aria-label', countdown ? power.textContent : aria);
+    const state = countdown ? (scheduled ? '蛋糕成形时播放' : '已关闭') :
+      audible ? '正在播放' : busy ? text : playback === PLAYBACK.ERROR ? '播放失败' :
+      playback === PLAYBACK.BLOCKED ? '请点播放' : hasPlayed ? '已暂停' : '待播放';
+    document.getElementById('music-state').textContent = state;
+    [...list.children].forEach((row, i) => {
+      row.setAttribute('aria-pressed', String(i === selected));
+      row.toggleAttribute('data-live', i === selected && audible);
+      row.lastElementChild.textContent = i === selected && !audible ? '✓' : '';
+    });
   }
 
   function showStatus(message, ms = 6000) {
@@ -230,21 +245,21 @@
   // handleMediaError 里：解码失败（code 3/4）时切到另一份等价音频。
   function pickSource() {
     try {
-      const probe = document.createElement('audio');
-      for (let i = 0; i < SOURCES.length; i++) {
-        if (probe.canPlayType(SOURCES[i].type)) return i;
+      const probe = audio;
+      for (let i = 0; i < sources.length; i++) {
+        if (probe.canPlayType(sources[i].type)) return i;
       }
     } catch { /* 忽略，退回第一份 */ }
     return 0;
   }
 
   function switchSource(reason) {
-    if (SOURCES.length < 2) return false;
-    const next = (sourceIndex + 1) % SOURCES.length;
+    if (sources.length < 2) return false;
+    const next = (sourceIndex + 1) % sources.length;
     if (next === sourceIndex) return false;
     sourceIndex = next;
-    SOURCE = SOURCES[sourceIndex].url;
-    log('source-switch', { reason, source: SOURCE });
+    source = sources[sourceIndex].url;
+    log('source-switch', { reason, source });
     return true;
   }
 
@@ -255,8 +270,8 @@
     audio.setAttribute('playsinline', '');
     audio.loop = true;
     audio.muted = false;
-    if (audio.getAttribute('src') !== SOURCE) audio.src = SOURCE;
-    log('source-attached', { source: SOURCE });
+    if (audio.getAttribute('src') !== source) audio.src = source;
+    log('source-attached', { source });
     render();
   }
 
@@ -266,7 +281,7 @@
     try {
       audio.pause();
       audio.muted = false;
-      if (audio.getAttribute('src') !== SOURCE) audio.src = SOURCE;
+      if (audio.getAttribute('src') !== source) audio.src = source;
       else audio.load();
     } catch (error) {
       log('reload-failed', { message: error && error.message });
@@ -281,9 +296,11 @@
 
   function reloadAt(position) {
     pendingSeek = position;
+    const token = attempt;
     let resumed = false;
     const resume = () => {
-      if (resumed) return;
+      audio.removeEventListener('loadedmetadata', resume);
+      if (resumed || token !== attempt || !want || disposed) return;
       resumed = true;
       if (pendingSeek !== null) {
         const target = pendingSeek;
@@ -300,15 +317,13 @@
   function becomeReady(phase) {
     if (resource === RESOURCE.READY) return;
     resource = RESOURCE.READY;
-    networkRetries = 0;
     log('resource-ready', { phase });
     render();
   }
 
   function seekToStart() {
-    if (audio.readyState < 1) return;
-    if (hasPlayed) return;
-    try { audio.currentTime = START_AT; } catch { /* 某些内核在 ready 前拒绝 seek */ }
+    if (audio.readyState < 1 || hasPlayed || audio.currentTime === startAt) return;
+    try { audio.currentTime = startAt; } catch { /* 某些内核在 ready 前拒绝 seek */ }
   }
 
   function clearStartGuard() {
@@ -322,7 +337,7 @@
   }
 
   function begin(reason) {
-    if (disposed || unsupportedSources.size === SOURCES.length) return;
+    if (disposed || unsupportedSources.size === sources.length) return;
     if (countdown) { queued = true; want = true; render(); return; }
     if (typeof reason !== 'string') reason = 'manual';
     if (!audio.getAttribute('src')) attachSource();
@@ -333,6 +348,7 @@
       return;
     }
     clearStartGuard();
+    unlocking = false;
     const token = ++attempt;
     const resuming = !audio.paused || playback === PLAYBACK.BUFFERING;
     const naturalLoop = reason === 'loop-ended' || reason === 'loop-pause';
@@ -386,8 +402,8 @@
     lastPosition = audio.currentTime;
     bufferedSince = 0;
     nudged = false;
-    reloaded = false;
-    networkRetries = 0;
+    if (reason !== 'recover') reloaded = false;
+    if (reason !== 'network-retry') networkRetries = 0;
     showStatus('');
     render();
     if (fade > 0 && audio.volume < VOLUME) fadeTo(VOLUME, fade);
@@ -439,6 +455,7 @@
       return;
     }
     try { audio.pause(); } catch { /* 忽略 */ }
+    ++attempt;
     playback = PLAYBACK.ERROR;
     render();
     showStatus('音乐启动超时，请点击重试');
@@ -446,13 +463,16 @@
 
   function handleMediaError(error = audio.error, fallbackCode = 0) {
     if (error && error === handledMediaError) return;
+    ++attempt;
+    clearStartGuard();
+    unlocking = false;
     handledMediaError = error;
     const code = error?.code || fallbackCode;
     log('media-error', { code, message: error?.message });
     resource = RESOURCE.ERROR;
     // 解码失败（3）或格式不支持（4）：换另一份等价音频再试一次。
     if (code === 4) unsupportedSources.add(sourceIndex);
-    if ((code === 3 || code === 4) && switchedSources < SOURCES.length - 1) {
+    if ((code === 3 || code === 4) && switchedSources < sources.length - 1) {
       switchedSources++;
       if (switchSource('media-error-' + code)) {
         reload();
@@ -466,8 +486,9 @@
       playback = PLAYBACK.PAUSED;
       render();
       showStatus('网络中断，正在重新连接音乐…');
+      const token = attempt;
       setTimeout(() => {
-        if (disposed || !want) return;
+        if (disposed || !want || token !== attempt) return;
         try { audio.load(); } catch { /* 忽略 */ }
         begin('network-retry');
       }, 1200);
@@ -475,7 +496,7 @@
     }
     playback = PLAYBACK.ERROR;
     render();
-    showStatus(unsupportedSources.size === SOURCES.length ?
+    showStatus(unsupportedSources.size === sources.length ?
       '背景音乐未能加载或解码，请点击重试' : '音乐暂时无法播放，请点击重试');
   }
 
@@ -498,13 +519,13 @@
       if (want) return;
       audio.pause();
       if (reset) {
-        try { audio.currentTime = START_AT; } catch { /* 忽略 */ }
+        try { audio.currentTime = startAt; } catch { /* 忽略 */ }
       }
     });
     clearPauseGuard();
     pauseGuard = setTimeout(() => {
       if (!want && !audio.paused) audio.pause();
-      if (reset) { try { audio.currentTime = START_AT; } catch { /* 忽略 */ } }
+      if (reset) { try { audio.currentTime = startAt; } catch { /* 忽略 */ } }
     }, FADE_OUT + 300);
   }
 
@@ -597,6 +618,8 @@
     }
     if (stalledFor > STALL_FAIL) {
       log('stall-failed', { stalledFor: Math.round(stalledFor) });
+      ++attempt;
+      audio.pause();
       playback = PLAYBACK.ERROR;
       render();
       showStatus('音乐缓冲失败，请点击重试');
@@ -606,13 +629,15 @@
   /* ------------------------------------------------------------------ 用户手势与开关 */
 
   function unlock(event) {
-    if (unlocked || unlocking || disposed || unsupportedSources.size === SOURCES.length) return;
-    if (event && event.target && button.contains(event.target)) return; // 交给按钮自身的点击逻辑
+    if (unlocked || unlocking || disposed || playback === PLAYBACK.ERROR || unsupportedSources.size === sources.length) return;
+    if (event && (button.contains(event.target) || panel.contains(event.target))) return; // 交给按钮自身的点击逻辑
+    if (playback === PLAYBACK.STARTING || playback === PLAYBACK.BUFFERING) return;
     if (playback === PLAYBACK.PLAYING) { unlocked = true; return; }
     // 粒子已经开始聚集、音乐本该在响：这一次手势直接把它放出来，而不是先静音试播。
     if (want && !countdown) { begin('gesture'); return; }
     if (readPreference() === 'off') return;
     if (!audio.getAttribute('src')) attachSource();
+    const unlockAttempt = attempt;
     unlocking = true;
     log('unlock-attempt', { type: event && event.type });
     const restoreVolume = audio.volume;
@@ -623,6 +648,7 @@
     try { promise = audio.play(); }
     catch (error) { unlocking = false; audio.muted = restoreMuted; return; }
     const settle = ok => {
+      if (unlockAttempt !== attempt) return;
       unlocking = false;
       unlocked = unlocked || ok;
       audio.muted = restoreMuted;
@@ -679,7 +705,7 @@
     if (playback === PLAYBACK.ERROR || resource === RESOURCE.ERROR || audio.error) {
       // MEDIA_ERR_SRC_NOT_SUPPORTED can also be caused by an unavailable
       // response. Only a deliberate retry starts a new bounded source pass.
-      if (unsupportedSources.size === SOURCES.length) {
+      if (unsupportedSources.size === sources.length) {
         unsupportedSources.clear();
         switchedSources = 0;
       }
@@ -703,7 +729,7 @@
     queued = false;
     formationAt = undefined;
     if (!audio.paused) stopPlayback({ reset: true });
-    else { try { audio.currentTime = START_AT; } catch { /* 忽略 */ } }
+    else { try { audio.currentTime = startAt; } catch { /* 忽略 */ } }
     log('countdown-start');
     render();
   });
@@ -777,13 +803,13 @@
       if (finishFade) finishFade();
       return;
     }
-    if (want && audio.paused && playback !== PLAYBACK.BLOCKED) {
+    if (want && audio.paused && playback !== PLAYBACK.ERROR && playback !== PLAYBACK.BLOCKED) {
       begin('visible');
     }
   });
 
   window.addEventListener('pageshow', () => {
-    if (want && audio.paused) begin('pageshow');
+    if (want && audio.paused && playback !== PLAYBACK.ERROR) begin('pageshow');
   });
 
   window.addEventListener('pagehide', () => {
@@ -795,7 +821,52 @@
 
   /* ------------------------------------------------------------------ 启动 */
 
+  function setPanel(open) {
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) render();
+  }
+
+  function selectTrack(index) {
+    ++attempt;
+    clearStartGuard();
+    clearPauseGuard();
+    cancelFade();
+    unlocking = false;
+    audio.pause();
+    audio.muted = false;
+    selected = index;
+    try { localStorage.setItem(trackKey, tracks[index][0]); } catch { /* session only */ }
+    savePreference('on');
+    showStatus('');
+    sources = sourcesFor(index);
+    sourceIndex = pickSource();
+    source = sources[sourceIndex].url;
+    startAt = index === 4 ? .075 : 0;
+    unsupportedSources.clear();
+    switchedSources = networkRetries = 0;
+    handledMediaError = pendingSeek = null;
+    loopTailAt = -Infinity;
+    loopRecovered = hasPlayed = nudged = reloaded = false;
+    lastPosition = bufferedSince = 0;
+    playback = PLAYBACK.STOPPED;
+    queued = countdown;
+    want = true;
+    attachSource();
+    if (!countdown) begin('switch');
+  }
+
   function boot() {
+    tracks.forEach(([, title, artist], index) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.dataset.track = index;
+      row.setAttribute('aria-label', artist ? title + ' · ' + artist : title);
+      row.innerHTML = '<small></small><span></span><i aria-hidden="true"></i>';
+      row.firstChild.textContent = '0' + (index + 1);
+      row.children[1].textContent = title;
+      list.append(row);
+    });
     button.hidden = false;
     // Leave the URL unattached until formation or a real unlocking gesture.
     // Visiting a deep link or keeping music off need not start a media transfer.
@@ -807,7 +878,22 @@
     render();
     log('boot', { countdown, preference: readPreference(), version: VERSION });
 
-    button.addEventListener('click', onClick);
+    button.addEventListener('click', () => setPanel(panel.hidden));
+    power.addEventListener('click', onClick);
+    list.addEventListener('click', event => {
+      const row = event.target.closest('button');
+      if (!row || disposed) return;
+      const index = Number(row.dataset.track);
+      if (index !== selected) selectTrack(index);
+      else if (countdown ? readPreference() === 'off' :
+          ![PLAYBACK.PLAYING, PLAYBACK.STARTING, PLAYBACK.BUFFERING].includes(playback)) onClick(event);
+    });
+    document.addEventListener('click', event => {
+      if (!panel.hidden && !panel.contains(event.target) && !button.contains(event.target)) setPanel(false);
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !panel.hidden) { setPanel(false); button.focus({ preventScroll: true }); }
+    });
     // 首次真实手势里解锁同一个 <audio>，这是移动端后续自动响起的唯一可靠前提。
     window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
     window.addEventListener('touchstart', unlock, { capture: true, passive: true });
@@ -827,7 +913,7 @@
       return {
         version: VERSION, resource, playback, want, unlocked, countdown, queued,
         preferred: readPreference(), hasPlayed,
-        source: SOURCE.replace(/^.*\//, ''), sourceIndex, switchedSources,
+        source: source.replace(/^.*\//, ''), sourceIndex, switchedSources,
         position: Number.isFinite(audio.currentTime) ? Number(audio.currentTime.toFixed(2)) : null,
         duration: Number.isFinite(audio.duration) ? Number(audio.duration.toFixed(2)) : null,
         readyState: audio.readyState, networkState: audio.networkState,
