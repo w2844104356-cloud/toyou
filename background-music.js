@@ -98,6 +98,8 @@
   let volumeSupported;
   let disposed = false;
   let pendingSeek = null;
+  let loopTailAt = -Infinity;
+  let loopRecovered = false;
   let switchedSources = 0;
   let handledMediaError;
   const unsupportedSources = new Set();
@@ -249,7 +251,7 @@
   function attachSource() {
     resource = RESOURCE.LOADING;
     loadingAt = performance.now();
-    audio.preload = 'auto';
+    audio.preload = 'metadata';
     audio.setAttribute('playsinline', '');
     audio.loop = true;
     audio.muted = false;
@@ -333,7 +335,10 @@
     clearStartGuard();
     const token = ++attempt;
     const resuming = !audio.paused || playback === PLAYBACK.BUFFERING;
-    const fade = resuming ? FADE_RESUME : !hasPlayed ? (reason === 'switch' ? FADE_SWITCH : FADE_FIRST) : FADE_RESUME;
+    const naturalLoop = reason === 'loop-ended' || reason === 'loop-pause';
+    const fade = naturalLoop ? 0 : resuming ? FADE_RESUME :
+      !hasPlayed ? (reason === 'switch' ? FADE_SWITCH : FADE_FIRST) : FADE_RESUME;
+    clearPauseGuard();
     playback = PLAYBACK.STARTING;
     startingAt = performance.now();
     seekToStart();
@@ -478,6 +483,7 @@
     ++attempt;
     clearStartGuard();
     pendingSeek = null;
+    loopTailAt = -Infinity;
     want = false;
     const from = playback;
     playback = PLAYBACK.PAUSED;
@@ -504,6 +510,24 @@
 
   /* ------------------------------------------------------------------ 缓冲与停滞监视 */
 
+  function noteLoopPosition() {
+    if (!want || audio.paused || !Number.isFinite(audio.duration) || audio.duration < 4) return;
+    const position = audio.currentTime;
+    if (position > 2 && position < audio.duration - 1.2) loopRecovered = false;
+    if (position >= audio.duration - 1.2) loopTailAt = performance.now();
+  }
+
+  function recoverNativeLoop(reason, ended = false) {
+    if (loopRecovered || disposed || !want || countdown || !hasPlayed || document.hidden ||
+        readPreference() === 'off' || audio.error || audio.readyState < 2) return false;
+    if (!ended && (!audio.loop || audio.currentTime > .5 || performance.now() - loopTailAt > 1700)) return false;
+    loopRecovered = true;
+    loopTailAt = -Infinity;
+    log('loop-recovery', { reason });
+    begin(reason);
+    return true;
+  }
+
   function monitor() {
     if (disposed) return;
     const now = performance.now();
@@ -523,6 +547,7 @@
 
     if (audio.paused) {
       log('platform-paused');
+      if (recoverNativeLoop('loop-pause')) return;
       playback = PLAYBACK.PAUSED;
       want = true;
       render();
@@ -530,6 +555,7 @@
       return;
     }
 
+    noteLoopPosition();
     const position = audio.currentTime;
     if (Math.abs(position - lastPosition) > 0.05) {
       lastPosition = position;
@@ -585,6 +611,8 @@
     if (playback === PLAYBACK.PLAYING) { unlocked = true; return; }
     // 粒子已经开始聚集、音乐本该在响：这一次手势直接把它放出来，而不是先静音试播。
     if (want && !countdown) { begin('gesture'); return; }
+    if (readPreference() === 'off') return;
+    if (!audio.getAttribute('src')) attachSource();
     unlocking = true;
     log('unlock-attempt', { type: event && event.type });
     const restoreVolume = audio.volume;
@@ -722,9 +750,11 @@
   });
   audio.addEventListener('waiting', () => log('waiting'));
   audio.addEventListener('stalled', () => log('stalled'));
+  audio.addEventListener('timeupdate', noteLoopPosition);
   audio.addEventListener('pause', () => {
     if (audio.paused && (playback === PLAYBACK.PLAYING || playback === PLAYBACK.BUFFERING)) {
       log('pause-event');
+      if (recoverNativeLoop('loop-pause', audio.ended)) return;
       playback = PLAYBACK.PAUSED;
       render();
     }
@@ -732,7 +762,7 @@
   audio.addEventListener('ended', () => {
     // 正常情况下 loop 会自己接上；这里覆盖个别内核对 loop 支持不完整的情况。
     log('ended');
-    if (want) begin('loop');
+    recoverNativeLoop('loop-ended', true);
   });
   audio.addEventListener('error', () => {
     if (!audio.error || disposed) return;
@@ -767,7 +797,8 @@
 
   function boot() {
     button.hidden = false;
-    attachSource();
+    // Leave the URL unattached until formation or a real unlocking gesture.
+    // Visiting a deep link or keeping music off need not start a media transfer.
     probeVolume();
     if (readPreference() === 'off') {
       want = false;

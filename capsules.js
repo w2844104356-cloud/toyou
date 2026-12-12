@@ -39,7 +39,7 @@ function createCapsuleMachine(section, fortunes) {
     mark: '☀',
     title: '今天的主角',
     wish: '你把一份份小小的祝福集在了一起。现在，轮到它们合起来祝你生日快乐。愿你常常遇到让你想起今天的小事，也常常记得为自己庆祝。',
-    surprise: '今天剩下的时间里，请替未来的你选一件想记住的小事。可以很小，比如这一口蛋糕，或者这个刚好喜欢的夜晚。'
+    surprise: '恭喜你，抽中了一份隐藏奖励！\n奖励内容：小蛋糕一份 🍰\n今晚先剧透到这里，明天亲手送给你。'
   };
   const sealTarget = Math.min(3, deck.length);
   const opened = [];

@@ -185,6 +185,7 @@ let cityPreparation;
 
 function prepareCityStep() {
   cityPreparation ??= city.prepareSize();
+  city.progress = cityProgress;
   if (cityPreparation.next().done) {
     cityPreparation = null;
     cityNeedsResize = false;
@@ -194,16 +195,21 @@ function prepareCityStep() {
 function prepareUpcomingCity() {
   const nearCity = () => (activeScene >= 1 && activeScene <= 3) || cityWasVisible;
   const albumStarting = () => albumState === 'queued' || albumState === 'rendering';
-  if (!nearCity() || !cityNeedsResize || cityIdlePending || sceneTransitionActive || albumStarting()) return;
+  if (!cityNeedsResize || !nearCity() || document.hidden) return;
+  // A visible scene must not wait behind idle prefetch or album work.
+  if (cityWasVisible) {
+    while (cityNeedsResize) prepareCityStep();
+    return;
+  }
+  if (cityIdlePending || sceneTransitionActive || albumStarting()) return;
   cityIdlePending = true;
   const prepare = () => {
     cityIdlePending = false;
     if (!nearCity() || !cityNeedsResize || sceneTransitionActive || albumStarting() || document.hidden) return;
     prepareCityStep();
-    if (!cityNeedsResize && cityWasVisible) city.draw(cityProgress);
     prepareUpcomingCity();
   };
-  if ('requestIdleCallback' in window) window.requestIdleCallback(prepare);
+  if ('requestIdleCallback' in window) window.requestIdleCallback(prepare, { timeout: 200 });
   else window.setTimeout(prepare, 32);
 }
 
@@ -233,6 +239,90 @@ function failAlbum(attempt, phase, error) {
   prepareUpcomingCity();
 }
 
+async function downloadAlbumRuntime(url) {
+  const controller = new AbortController();
+  const stallLimit = 8500, totalLimit = 60000;
+  let stallTimer, deadline, lastLog = -Infinity, bytes = 0;
+  const timeout = message => controller.abort(new Error(message));
+  const noteProgress = count => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => timeout('Album runtime received no data for 8.5 seconds'), stallLimit);
+    bytes += count;
+    const now = performance.now();
+    if (count && now - lastLog >= 1000) {
+      lastLog = now;
+      logAlbum('module-progress', { bytes });
+    }
+  };
+  noteProgress(0);
+  deadline = setTimeout(() => timeout('Album runtime exceeded its total download deadline'), totalLimit);
+  try {
+    const response = await fetch(url, { mode: 'same-origin', signal: controller.signal, priority: 'high' });
+    if (!response.ok) throw new Error(`Album runtime HTTP ${response.status}`);
+    noteProgress(0);
+    if (!response.body?.getReader) return await response.blob();
+    const reader = response.body.getReader();
+    const chunks = [];
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value.byteLength) continue;
+        chunks.push(value);
+        noteProgress(value.byteLength);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    logAlbum('module-downloaded', { bytes });
+    return new Blob(chunks, { type: 'text/javascript' });
+  } catch (error) {
+    throw controller.signal.reason || error;
+  } finally {
+    clearTimeout(stallTimer);
+    clearTimeout(deadline);
+  }
+}
+
+function executeAlbumScript(src, limit) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const finish = error => {
+      clearTimeout(timer);
+      script.onload = script.onerror = null;
+      script.remove();
+      if (error) reject(error);
+      else if (typeof window.BirthdayAlbum?.openAlbum !== 'function') reject(new Error('Album runtime did not initialize'));
+      else resolve(window.BirthdayAlbum);
+    };
+    const timer = setTimeout(() => finish(new Error('Album runtime script timed out')), limit);
+    script.onload = () => finish();
+    script.onerror = () => finish(new TypeError('Album runtime script could not load'));
+    script.fetchPriority = 'high';
+    script.src = src;
+    document.head.append(script);
+  });
+}
+
+async function acquireAlbumRuntime(url) {
+  if (location.protocol === 'file:' || typeof URL.createObjectURL !== 'function' || typeof AbortController !== 'function') {
+    return executeAlbumScript(url.href, 60000);
+  }
+  const blob = await downloadAlbumRuntime(url);
+  const objectURL = URL.createObjectURL(blob);
+  try {
+    return await executeAlbumScript(objectURL, 5000);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    // Some offline/private hosts enforce script-src 'self'. The normal HTTP
+    // cache can supply the bytes already downloaded on that fallback path.
+    logAlbum('module-native-script', { reason: error.message });
+    return executeAlbumScript(url.href, 60000);
+  } finally {
+    URL.revokeObjectURL(objectURL);
+  }
+}
+
 function loadAlbumRuntime() {
   if (albumModule) return Promise.resolve(albumModule);
   if (typeof window.BirthdayAlbum?.openAlbum === 'function') {
@@ -244,27 +334,12 @@ function loadAlbumRuntime() {
   const started = performance.now();
   logAlbum('module-start', { source: 'separate album runtime', network: true });
   const url = new URL(albumRuntimeURL, document.baseURI);
-  // Removing a script does not always cancel its HTTP request. Do not join
-  // the abandoned request when the visitor explicitly retries.
+  // The previous stream is aborted before a deliberate retry starts.
   if (albumDownloads++) url.searchParams.set('retry', String(albumDownloads - 1));
-  albumDownload = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    const complete = error => {
-      clearTimeout(deadline);
-      script.onload = script.onerror = null;
-      script.remove();
-      if (error) reject(error);
-      else if (typeof window.BirthdayAlbum?.openAlbum !== 'function') reject(new Error('Album runtime did not initialize'));
-      else resolve(window.BirthdayAlbum);
-    };
-    const deadline = setTimeout(() => complete(new Error('Album runtime download timed out')), 8500);
-    script.onload = () => complete();
-    script.onerror = () => complete(new Error('Album runtime could not load'));
-    script.src = url.href;
-    document.head.append(script);
-  }).then(module => {
+  albumDownload = acquireAlbumRuntime(url).then(module => {
     albumModule = module;
     logAlbum('module-ready', { durationMs: performance.now() - started });
+    return module;
   }).finally(() => { albumDownload = null; });
   return albumDownload;
 }
@@ -448,12 +523,15 @@ function updateScenes() {
   updateAlbum(isVisible(1));
 
   if (isVisible(4) || isVisible(5)) {
-    const height = night.getBoundingClientRect().height - screen;
+    const height = positions[5].bottom - positions[4].top - screen;
     const next = smooth(-positions[4].top / Math.max(1, height));
-    if (!cityNeedsResize && (!cityWasVisible || Math.abs(cityProgress - next) > .001)) city.draw(next);
+    if (!cityNeedsResize && (!cityWasVisible || city.progress !== next)) city.draw(next);
     cityProgress = next;
   }
   cityWasVisible = isVisible(4) || isVisible(5);
+  // Windows WebKit repaints the distant hero during night scrolling. Keep its
+  // layout and focus targets, and restore painting before a scene transition.
+  hero.classList.toggle('offscreen-at-night', cityWasVisible && !cake.visible && !sceneTransitionActive);
   prepareUpcomingCity();
   if (!isVisible(5)) fireworks.finish(false);
 }
@@ -493,6 +571,7 @@ installSceneTransitions(scenes, byId('scene-veil'), section => {
   if (section === albumSection && albumState === 'idle') startAlbumUpgrade();
 }, active => {
   sceneTransitionActive = active;
+  if (active) hero.classList.remove('offscreen-at-night');
   if (active && scrollFrame) {
     cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;

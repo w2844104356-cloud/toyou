@@ -32,8 +32,8 @@
     clearTimeout(deadline);
     progress.style.transform = 'scaleX(1)';
     if (!onExpire) { release(true); return; }
-    // Slow drawing can stretch the morph because each frame advances a
-    // bounded step. Watch for a stall without cutting off a moving cake.
+    // The morph follows elapsed wall time. Allow a late presentation frame,
+    // and keep the watchdog for rendering that actually stops.
     animationStarted = lastAnimationFrame = performance.now();
     watchdog = setTimeout(watchAnimation, animationStallLimit);
     try { onExpire(); } catch (error) {

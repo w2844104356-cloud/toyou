@@ -761,3 +761,26 @@
 @media (pointer: coarse) {
   .machine { filter: none; }
 }
+[data-capsule-theme="gold"] .capsule-paper-back .standard-copy,
+.capsule-paper-back .gold-copy { display: none; }
+[data-capsule-theme="gold"] .capsule-paper-back .gold-copy { display: inline; }
+[data-capsule-theme="gold"] .capsule-paper-back .capsule-paper-label {
+  margin-right: clamp(86px, 22vw, 108px);
+  font-size: 11px;
+  line-height: 1.6;
+  letter-spacing: .12em;
+  text-wrap: balance;
+}
+[data-capsule-theme="gold"] .capsule-paper-back h3 { font-size: clamp(24px, 8vw, 37px); }
+[data-capsule-theme="gold"] #capsule-paper-surprise {
+  white-space: pre-line;
+  font-size: clamp(13px, 4vw, 16px);
+  max-width: none;
+  line-height: 2;
+}
+[data-capsule-theme="gold"] .capsule-paper-back .ticket-number {
+  display: block;
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: var(--paper-foil);
+}

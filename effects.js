@@ -50,7 +50,6 @@ const digitHoldDuration = 630;
 const digitBeatDuration = digitTravelDuration + digitHoldDuration;
 const countdownDuration = 5 * digitBeatDuration;
 const cakeTravelDuration = 1810;
-const maxCakeTravelStep = 34;
 const candleOutAt = 1070;
 const wishMeteorAt = 1040;
 const wishFlightDuration = 1180;
@@ -189,6 +188,11 @@ class CakeShow {
       changeColor: .37 + random() * .35,
       color: index % 13 === 0 ? 5 : index % 4 === 0 ? 1 : index % 3 === 0 ? 3 : 4
     }));
+    for (const [index, path] of this.paths.entries()) {
+      path.morphDelay = path.delay * .6;
+      path.morphArcY = path.y * .15 - .065;
+      path.flickerRate = index % 7 === 0 ? 2.1 + index % 5 * .3 : 0;
+    }
     this.dust = Array.from({ length: 108 }, (_, index) => ({
       angle: random() * Math.PI * 2, radius: 148 + random() * 36,
       height: (random() - .58) * 168, speed: .08 + random() * .16,
@@ -400,9 +404,8 @@ class CakeShow {
     this.startX = this.particleRenderer?.ready ? null : this.particleX;
     this.startY = this.particleRenderer?.ready ? null : this.particleY;
     this.mode = 'morph';
-    this.morphElapsed = 0;
+    this.morphStartedAt = now;
     this.formationPainted = false;
-    this.lastMorphFrame = now;
     this.progressBar.style.transform = 'scaleX(1)';
     this.onTravel();
     this.wake();
@@ -478,12 +481,7 @@ class CakeShow {
       if (fraction === 1) this.scheduleParticleWarmup();
     }
     if (this.mode !== 'countdown') {
-      if (this.mode === 'morph') {
-        // A delayed browser frame must not jump a large part of the path.
-        this.morphElapsed += limit(now - this.lastMorphFrame, 0, maxCakeTravelStep);
-        this.lastMorphFrame = now;
-      }
-      const progress = this.mode === 'morph' ? limit(this.morphElapsed / cakeTravelDuration) : 1;
+      const progress = this.mode === 'morph' ? limit((now - this.morphStartedAt) / cakeTravelDuration) : 1;
       const painted = this.drawCake(now, progress);
       if (this.mode === 'morph' && painted) birthdayOpening.noteFrame();
       if (this.mode === 'morph' && progress === 1) {
@@ -676,7 +674,7 @@ class CakeShow {
     this.drawWickSmoke(cx, wickY, scale, wishElapsed);
     this.drawWishMeteor(cx, wickY, scale, wishElapsed, scrollOffset);
     this.drawRelight(cx, wickY, scale, litProgress);
-    if (inTransit && progress > 0 && !this.formationPainted) {
+    if (this.mode === 'morph' && progress > 0 && !this.formationPainted) {
       this.formationPainted = true;
       this.intro.dispatchEvent(new Event('cakeFormationStart'));
     }
@@ -695,23 +693,24 @@ class CakeShow {
   drawCakeParticles(progress, cx, yCenter, scale, cos, sin, phase, inTransit, left, right, top, bottom) {
     const ctx = this.ctx;
     const spread = Math.min(this.width, this.height);
+    const particleScale = Math.min(scale, 1.75);
     const passes = this.colorPasses;
     this.colorLengths.fill(0);
-    ctx.beginPath();
+    if (inTransit) ctx.beginPath();
     for (let i = 0; i < this.count; i += this.stride) {
       const p = this.points[i];
+      const path = this.paths[i];
       const rx = p.x * cos + p.z * sin, rz = -p.x * sin + p.z * cos;
       const goalX = cx + rx * scale, goalY = yCenter + (p.y + rz * cakeTilt) * scale;
       let shade = rz < -5 && p.y > -79 ? Math.min(p.color, 2) : p.color;
-      const flicker = i % 7 === 0 ? .77 + .23 * Math.sin(phase * (2.1 + i % 5 * .3) + p.x) : 1;
-      let x = goalX, y = goalY, size = Math.max(.68, p.size * Math.min(scale, 1.75) * flicker);
+      const flicker = path.flickerRate ? .77 + .23 * Math.sin(phase * path.flickerRate + p.x) : 1;
+      let x = goalX, y = goalY, size = Math.max(.68, p.size * particleScale * flicker);
       if (inTransit) {
-        const path = this.paths[i];
-        const mix = smooth((progress - path.delay * .6) / (1 - path.delay * .6));
+        const mix = smooth((progress - path.morphDelay) / (1 - path.morphDelay));
         const arc = Math.sin(Math.PI * mix);
         const fromX = this.startX[i], fromY = this.startY[i];
         x = blend(fromX, goalX, mix) + arc * path.x * spread * .15;
-        y = blend(fromY, goalY, mix) + arc * (path.y * .15 - .065) * spread;
+        y = blend(fromY, goalY, mix) + arc * path.morphArcY * spread;
         size = blend(this.digitSize(i), size, mix);
         if (progress < path.changeColor) shade = path.color;
         left = Math.min(left, x);
@@ -1054,7 +1053,7 @@ class CakeShow {
 class NightCity {
   constructor(canvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ready = false;
     this.lit = new Set();
     this.allLit = false;
     this.progress = 0;
@@ -1064,9 +1063,11 @@ class NightCity {
     this.moon = document.createElement('canvas');
     this.skyStars = document.createElement('canvas');
     this.render = this.render.bind(this);
+    this.canvas.append(this.moon, this.skyStars, ...this.layers);
   }
 
   *prepareSize() {
+    this.ready = false;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
     const random = seeded(18507);
@@ -1075,38 +1076,43 @@ class NightCity {
       const buildingWidth = layer === 2 ? 73 : 46;
       const count = Math.max(6, Math.round(this.width / buildingWidth));
       const grid = this.width / count;
+      // Jitter shared boundaries instead of shrinking every building in its slot.
+      const edge = i => (i + .18 * Math.sin(i * 4.27 + layer * 2.3)) * grid + layer * 6;
       for (let i = -1; i <= count; i++) {
-        const width = grid * (.78 + random() * .24);
-        const height = this.height * (.07 + random() * .15) * (layer === 2 ? 1.06 : .76);
+        const x = edge(i), width = edge(i + 1) - x + .85;
+        const detail = random();
+        const height = this.height * (.085 + random() * (layer === 2 ? .147 : layer === 1 ? .112 : .085));
         const columns = Math.max(2, Math.min(4, Math.floor(width / 17)));
         const floors = Math.max(2, Math.min(7, Math.floor(height / 18)));
-        list.push({ x: i * grid + layer * 6, width, height, columns, floors, roof: Math.floor(random() * 4), hue: random(), key: i, windowSeed: random() });
+        list.push({ x, detail, width, height, columns, floors, roof: Math.floor(random() * 4), hue: random(), key: i, windowSeed: random() });
       }
       return list;
     });
     this.buildings = this.rows[2];
     if (this.allLit) this.buildings.forEach(item => this.lit.add(item.key));
-    if (this.ctx) {
-      resizeCanvas(this.canvas, this.ctx, this.width, this.height);
-      this.rowHeight = Math.ceil(this.height * .30 + 30);
+    if (!this.width || !this.height) return;
+    this.rowHeight = Math.ceil(this.height * .30 + 34);
+    yield;
+    this.paintSky();
+    for (let index = 0; index < this.layers.length; index++) {
       yield;
-      this.paintSky();
-      for (let index = 0; index < this.layers.length; index++) {
-        yield;
-        this.paintRow(index);
-      }
-      this.foregroundDirty = false;
+      this.paintRow(index);
     }
-
+    this.foregroundDirty = false;
+    this.ready = true;
+    this.render();
   }
 
   paintRow(index) {
-    if (!this.ctx || !this.width || !this.height) return;
+    if (!this.width || !this.height) return;
     const layer = this.layers[index];
     const ctx = layer.getContext('2d');
+    layer.style.height = this.rowHeight / this.height * 100 + '%';
+    layer.style.top = 'auto';
+    layer.style.bottom = (2 - index) * 7.3 + '%';
     resizeCanvas(layer, ctx, this.width, this.rowHeight);
     ctx.clearRect(0, 0, this.width, this.rowHeight);
-    for (const building of this.rows[index]) this.drawBuilding(ctx, building, this.rowHeight - 3, index);
+    for (const building of this.rows[index]) this.drawBuilding(ctx, building, this.rowHeight + 1, index);
   }
 
   base(layer) { return this.height * (1 + this.progress * .11 - (2 - layer) * .073); }
@@ -1117,6 +1123,8 @@ class NightCity {
     const moonR = Math.min(w * .072, h * .1, 68);
     this.moonSize = Math.ceil(moonR * 8);
     const center = this.moonSize / 2;
+    Object.assign(this.moon.style, { width: this.moonSize + 'px', height: this.moonSize + 'px',
+      left: '77%', top: '37%', marginLeft: -center + 'px', marginTop: -center + 'px' });
     const ctx = this.moon.getContext('2d');
     resizeCanvas(this.moon, ctx, this.moonSize, this.moonSize);
     ctx.clearRect(0, 0, this.moonSize, this.moonSize);
@@ -1135,6 +1143,7 @@ class NightCity {
     ctx.fill();
 
     this.starsHeight = Math.ceil(h * .72 + 2);
+    this.skyStars.style.height = this.starsHeight / h * 100 + '%';
     const stars = this.skyStars.getContext('2d');
     resizeCanvas(this.skyStars, stars, w, this.starsHeight);
     stars.clearRect(0, 0, w, this.starsHeight);
@@ -1150,23 +1159,28 @@ class NightCity {
 
   draw(progress) {
     this.progress = progress;
-    if (this.ctx && !this.frame) this.frame = requestAnimationFrame(this.render);
+    if (!this.ready) return;
+    // Scrolling already runs inside updateScenes' RAF. Only lighting needs a paint.
+    if (this.foregroundDirty && !this.frame) this.frame = requestAnimationFrame(this.render);
+    this.positionLayers();
+  }
+
+  positionLayers() {
+    const offset = this.progress * this.height;
+    this.moon.style.transform = `translate3d(0,${offset * .29}px,0)`;
+    this.skyStars.style.transform = `translate3d(0,${this.progress * 24}px,0)`;
+    const shift = `translate3d(0,${offset * .11}px,0)`;
+    for (const layer of this.layers) layer.style.transform = shift;
   }
 
   render() {
     this.frame = 0;
-    const ctx = this.ctx, w = this.width, h = this.height;
-    if (!w || !h) return;
+    if (!this.ready) return;
     if (this.foregroundDirty) {
       this.paintRow(2);
       this.foregroundDirty = false;
     }
-    ctx.clearRect(0, 0, w, h);
-    const moonX = w * .77 - this.moonSize / 2;
-    const moonY = h * (.37 + this.progress * .29) - this.moonSize / 2;
-    ctx.drawImage(this.moon, moonX, moonY, this.moonSize, this.moonSize);
-    ctx.drawImage(this.skyStars, 0, this.progress * 24, w, this.starsHeight);
-    this.layers.forEach((layer, index) => ctx.drawImage(layer, 0, this.base(index) - this.rowHeight + 3, w, this.rowHeight));
+    this.positionLayers();
   }
 
   drawBuilding(ctx, building, bottom, layer) {
@@ -1189,14 +1203,20 @@ class NightCity {
     ctx.strokeStyle = layer === 2 ? '#9ba8b628' : '#abb5c01b';
     ctx.stroke();
 
-    const windowW = Math.min(10, width / (columns * 2.05));
-    const windowH = Math.min(12, height / (floors * 1.9));
+    // Setbacks and rooftop fixtures stay within the existing silhouette palette.
+    if (roof === 0 && building.detail > .36) {
+      ctx.fillRect(x + width * .22, top - 6, width * .43, 7);
+      if (building.detail > .72) ctx.fillRect(x + width * .53, top - 16, 1.4, 11);
+    }
+    const windowW = Math.min(6 + layer * 2, width / (columns * 2.05));
+    const windowH = Math.min(7 + layer * 2.5, height / (floors * 1.9));
     for (let floor = 0; floor < floors; floor++) {
       for (let col = 0; col < columns; col++) {
+        if (layer < 2 && (floor * 3 + col + building.key) % 7 === 0) continue;
         const wx = x + (col + .5) * width / columns - windowW / 2;
         const wy = top + (floor + .7) * height / (floors + .5);
         const warm = (floor * 7 + col * 3 + Math.floor(building.windowSeed * 50)) % 5;
-        ctx.fillStyle = isLit ? (warm < 2 ? '#f7e4c4' : '#eacc97') : warm === 0 ? '#e3bb7770' : '#94a4b539';
+        ctx.fillStyle = isLit ? (warm < 2 ? '#f7e4c4' : '#eacc97') : warm === 0 ? (layer ? '#e3bb7770' : '#e3bb7755') : (layer ? '#94a4b539' : '#94a4b522');
         if (isLit) {
           ctx.shadowBlur = 9;
           ctx.shadowColor = '#e4be7db3';
