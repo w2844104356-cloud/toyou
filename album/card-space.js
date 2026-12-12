@@ -231,6 +231,9 @@ export function openAlbum(section, greetings, { onReady = () => {}, onFailure = 
     const dt = last ? Math.min((now - last) / 1000, .05) : 1 / 60;
     last = now;
     try {
+      // Cached covers stay visible during input. Start the next full-size
+      // decode and upload once the user finishes dragging or pinching.
+      world.cache.refinementDeferred = !!controls.gesture;
       tour.update(dt);
       controls.update(dt);
       world.update(dt, now);

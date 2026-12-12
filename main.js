@@ -149,7 +149,7 @@ let cityNeedsResize = true, cityWasVisible = false;
 let album, albumVisible;
 let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline;
 const albumRuntimeURL = document.currentScript.dataset.albumRuntime;
-let albumDownload, albumPrefetch;
+let albumDownload, albumWarm;
 let albumDownloads = 0;
 let albumInitScheduled = false;
 let basicScrollUntil = 0, basicScrollTimer, starsPainted;
@@ -239,7 +239,7 @@ function failAlbum(attempt, phase, error) {
   prepareUpcomingCity();
 }
 
-async function downloadAlbumRuntime(url, priority) {
+async function downloadAlbumRuntime(url, priority = 'high') {
   const controller = new AbortController();
   const stallLimit = 8500, totalLimit = 60000;
   let stallTimer, deadline, lastLog = -Infinity, bytes = 0;
@@ -304,19 +304,17 @@ function executeAlbumScript(src, limit) {
   });
 }
 
-function warmAlbumDownload() {
-  if (albumState !== 'idle' || albumModule || albumPrefetch || document.hidden ||
-      location.protocol === 'file:' || typeof URL.createObjectURL !== 'function' ||
-      typeof AbortController !== 'function') return;
+function prepareAlbumDownload() {
+  if (albumState !== 'idle' || albumDownload || albumWarm || document.hidden ||
+      location.protocol === 'file:' || !URL.createObjectURL || !window.AbortController) return;
   const connection = navigator.connection;
   if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? '')) return;
-  const url = new URL(albumRuntimeURL, document.baseURI);
-  logAlbum('prefetch-start');
-  const pending = downloadAlbumRuntime(url, 'low');
-  albumPrefetch = pending;
-  pending.then(() => logAlbum('prefetch-ready'), () => {
-    if (albumPrefetch === pending) albumPrefetch = null;
-    logAlbum('prefetch-failure');
+  logAlbum('warm-start');
+  const promise = downloadAlbumRuntime(new URL(albumRuntimeURL, document.baseURI), 'low');
+  albumWarm = promise;
+  promise.then(() => logAlbum('warm-complete'), () => {
+    if (albumWarm === promise) albumWarm = null;
+    logAlbum('warm-failed');
   });
 }
 
@@ -324,12 +322,10 @@ async function acquireAlbumRuntime(url) {
   if (location.protocol === 'file:' || typeof URL.createObjectURL !== 'function' || typeof AbortController !== 'function') {
     return executeAlbumScript(url.href, 60000);
   }
-  const pending = albumPrefetch;
-  albumPrefetch = null;
-  // Reuse a warm request even while it is in flight. If it failed, navigation
-  // gets its own single normal attempt instead of inheriting an idle failure.
-  const warm = pending ? await pending.catch(() => null) : null;
-  const blob = warm ?? await downloadAlbumRuntime(url, 'high');
+  const pending = albumWarm;
+  albumWarm = null;
+  const warm = pending && await pending.catch(() => null);
+  const blob = warm || await downloadAlbumRuntime(url);
   const objectURL = URL.createObjectURL(blob);
   try {
     return await executeAlbumScript(objectURL, 5000);
@@ -654,11 +650,14 @@ if (new URLSearchParams(location.search).get('cake-debug') === '1') {
 }
 
 
-// Fetch only the compressed album runtime after the countdown has already
-// painted. Parsing, covers and WebGL still wait for the user to enter.
+// Warm only the transferred module, after the hero has had time to paint.
+// No script evaluation, image upload or WebGL work is started on the hero.
 if (!location.hash || location.hash === '#birthday') {
+  const link = document.querySelector('.hero-next');
+  link.addEventListener('pointerenter', prepareAlbumDownload, {once:true, passive:true});
+  link.addEventListener('focus', prepareAlbumDownload, {once:true});
   setTimeout(() => {
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(warmAlbumDownload, { timeout: 400 });
-    else warmAlbumDownload();
-  }, 1200);
+    if (window.requestIdleCallback) requestIdleCallback(prepareAlbumDownload, {timeout:500});
+    else prepareAlbumDownload();
+  },1100);
 }

@@ -56,7 +56,7 @@ export class TextureCache {
     this.pump();
   }
   refine() {
-    if (!this.refinementEnabled || this.refining || this.decoding || this.uploadSuspended) return;
+    if (!this.refinementEnabled || this.refinementDeferred || this.refining || this.decoding || this.uploadSuspended) return;
     const photo = [...this.needed.values()].find(photo =>
       photo.loadCover && this.entries.has(photo.id) && !this.refined.has(photo.id));
     if (!photo) return;
