@@ -149,7 +149,7 @@ let cityNeedsResize = true, cityWasVisible = false;
 let album, albumVisible;
 let albumAttempt = 0, albumState = 'idle', albumModule, albumDeadline;
 const albumRuntimeURL = document.currentScript.dataset.albumRuntime;
-let albumDownload;
+let albumDownload, albumPrefetch;
 let albumDownloads = 0;
 let albumInitScheduled = false;
 let basicScrollUntil = 0, basicScrollTimer, starsPainted;
@@ -239,7 +239,7 @@ function failAlbum(attempt, phase, error) {
   prepareUpcomingCity();
 }
 
-async function downloadAlbumRuntime(url) {
+async function downloadAlbumRuntime(url, priority) {
   const controller = new AbortController();
   const stallLimit = 8500, totalLimit = 60000;
   let stallTimer, deadline, lastLog = -Infinity, bytes = 0;
@@ -257,7 +257,7 @@ async function downloadAlbumRuntime(url) {
   noteProgress(0);
   deadline = setTimeout(() => timeout('Album runtime exceeded its total download deadline'), totalLimit);
   try {
-    const response = await fetch(url, { mode: 'same-origin', signal: controller.signal, priority: 'high' });
+    const response = await fetch(url, { mode: 'same-origin', signal: controller.signal, priority });
     if (!response.ok) throw new Error(`Album runtime HTTP ${response.status}`);
     noteProgress(0);
     if (!response.body?.getReader) return await response.blob();
@@ -304,11 +304,32 @@ function executeAlbumScript(src, limit) {
   });
 }
 
+function warmAlbumDownload() {
+  if (albumState !== 'idle' || albumModule || albumPrefetch || document.hidden ||
+      location.protocol === 'file:' || typeof URL.createObjectURL !== 'function' ||
+      typeof AbortController !== 'function') return;
+  const connection = navigator.connection;
+  if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? '')) return;
+  const url = new URL(albumRuntimeURL, document.baseURI);
+  logAlbum('prefetch-start');
+  const pending = downloadAlbumRuntime(url, 'low');
+  albumPrefetch = pending;
+  pending.then(() => logAlbum('prefetch-ready'), () => {
+    if (albumPrefetch === pending) albumPrefetch = null;
+    logAlbum('prefetch-failure');
+  });
+}
+
 async function acquireAlbumRuntime(url) {
   if (location.protocol === 'file:' || typeof URL.createObjectURL !== 'function' || typeof AbortController !== 'function') {
     return executeAlbumScript(url.href, 60000);
   }
-  const blob = await downloadAlbumRuntime(url);
+  const pending = albumPrefetch;
+  albumPrefetch = null;
+  // Reuse a warm request even while it is in flight. If it failed, navigation
+  // gets its own single normal attempt instead of inheriting an idle failure.
+  const warm = pending ? await pending.catch(() => null) : null;
+  const blob = warm ?? await downloadAlbumRuntime(url, 'high');
   const objectURL = URL.createObjectURL(blob);
   try {
     return await executeAlbumScript(objectURL, 5000);
@@ -630,4 +651,14 @@ if (new URLSearchParams(location.search).get('cake-debug') === '1') {
     birthdayOpening.finish();
   });
   document.body.append(button);
+}
+
+
+// Fetch only the compressed album runtime after the countdown has already
+// painted. Parsing, covers and WebGL still wait for the user to enter.
+if (!location.hash || location.hash === '#birthday') {
+  setTimeout(() => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(warmAlbumDownload, { timeout: 400 });
+    else warmAlbumDownload();
+  }, 1200);
 }
