@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#100d1b">
   <meta name="description" content="从一颗星开始，往下走，还有好多生日祝福。">
   <title>今天，为你闪耀 · 生日快乐</title>
-  <link rel="stylesheet" href="style.css?v=33-city" fetchpriority="high">
+  <link rel="stylesheet" href="style.css?v=34-music" fetchpriority="high">
   <link rel="stylesheet" href="album/album.css?v=10" media="print" data-scene-style>
   <link rel="stylesheet" href="capsules.css?v=13" media="print" data-scene-style>
   <link rel="stylesheet" href="party-room.css?v=14" media="print" data-scene-style>
@@ -393,10 +393,14 @@
     <button class="bare skip" type="button" id="skip-intro">跳过倒计时</button>
   </div>
   <audio id="background-music" preload="none" loop playsinline hidden></audio>
-  <button class="music-toggle" id="music-toggle" type="button" aria-label="开启背景音乐" aria-pressed="false"><span id="music-toggle-label">音乐</span></button>
+  <button class="music-toggle" id="music-toggle" type="button" aria-label="选择音乐" aria-controls="music-panel" aria-expanded="false"><span id="music-toggle-label">音乐</span></button>
+  <aside id="music-panel" aria-label="背景音乐" hidden>
+    <div class="music-heading"><span>背景音乐</span><small id="music-state" role="status"></small><button id="music-power" type="button">播放</button></div>
+    <div id="music-list"></div>
+  </aside>
   <p class="music-status" id="music-status" role="status"></p>
   <canvas class="cake-canvas" id="cake-canvas" aria-hidden="true"></canvas>
   <div class="scene-veil" id="scene-veil" aria-hidden="true" hidden></div>
-  <script src="background-music.js?v=13&amp;rev=4d" async></script>
+  <script src="background-music.js?v=14" async></script>
 </body>
 </html>
