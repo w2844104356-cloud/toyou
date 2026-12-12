@@ -437,35 +437,3 @@ h2 { font-size: clamp(42px, 5.4vw, 83px); line-height: 1.12; letter-spacing: -.0
 .cake-static b { position: absolute; left: 49%; bottom: 63%; width: 2%; height: 15%; background: #eac791; border-radius: 8px; }
 .cake-static b::before { content: ''; position: absolute; width: 170%; left: -35%; height: 25%; bottom: 110%; border-radius: 50%; background: #fff0c7; box-shadow: 0 0 14px 5px #eac79188; }
 
-/* Compact music selection, anchored to the existing control. */
-#music-panel {
-  position: fixed;
-  z-index: 22;
-  top: calc(max(27px, env(safe-area-inset-top)) + 99px);
-  right: max(14px, env(safe-area-inset-right));
-  width: min(278px, calc(100vw - 32px));
-  max-height: calc(100vh - 158px);
-  max-height: calc(100dvh - 158px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  overflow: auto;
-  overscroll-behavior: contain;
-  color: #fff5e5;
-  padding: 8px;
-  border: 1px solid #eac79065;
-  border-radius: 18px;
-  background: radial-gradient(ellipse at 100% 0, #61406675, transparent 70%), linear-gradient(150deg,#322442fa,#1b1429f7);
-  box-shadow: 0 12px 32px #10081770, inset 0 1px #fff1d818;
-  font: 14px/1.4 var(--sans);
-}
-#music-panel button { background: none; border: 0; color: inherit; min-height: 44px; touch-action: manipulation; }
-.music-heading { display:flex; align-items:center; gap:9px; padding: 0 4px 6px 10px; border-bottom: 1px solid #f3d2972e; margin-bottom: 5px; }
-.music-heading span { color:#f7dbac; font-weight:600; letter-spacing:.08em; }
-.music-heading small { color:#cec0d9; font-size:11px; }
-#music-panel #music-power { margin-left:auto; color:#f9deb1; padding: 0 9px; border-radius:12px; font-size:13px; }
-#music-list button { width:100%; display:grid; align-items:center; text-align:left; grid-template-columns:28px 1fr 18px; padding: 4px 10px; border-radius:10px; }
-#music-list small { color:#c1acc8; font: italic 13px Georgia, serif; }
-#music-list i { text-align:center; font: 14px/1 Georgia, serif; }
-#music-list button[aria-pressed="true"] { color:#ffe4b6; background:linear-gradient(100deg,#e3b47829,#e1b6ed0d); box-shadow:inset 0 0 0 1px #edce9836; }
-#music-list button[aria-pressed="true"] small {color:inherit}
-#music-list [data-live] i { font-size:0; height:14px; background:linear-gradient(currentColor,currentColor) center/2px 100% no-repeat,linear-gradient(currentColor,currentColor) left 3px bottom/2px 60% no-repeat,linear-gradient(currentColor,currentColor) right 3px bottom/2px 78% no-repeat; }
-@media (hover:hover) { #music-panel button:hover { background-color:#f4dbb014; } }
-@media(max-width:760px) { #music-panel { top:calc(max(14px, env(safe-area-inset-top)) + 99px); width:min(255px,calc(100vw - 28px)); } }

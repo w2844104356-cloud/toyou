@@ -1,360 +1,267 @@
 (() => {
   'use strict';
 
-  const VERSION = 'v15';
+  const VERSION = 'v16';
   if (window.__birthdayMusic) return;
-  const byId = id => document.getElementById(id);
-  const audio = byId('background-music');
-  const button = byId('music-toggle');
-  const panel = byId('music-panel');
-  const power = byId('music-power');
-  const list = byId('music-list');
-  const intro = byId('intro');
-  const status = byId('music-status');
-  const stateLabel = byId('music-state');
-  const label = byId('music-toggle-label');
-  const tracks = [
-    ['next-to-you', 'Next to You', 'Øneheart'],
-    ['qing-tian', '晴天', ''],
-    ['what-happened-to-us', 'What Happened to Us', 'Jessica Mauboy & Jay Sean'],
-    ['yin-wei-liao-jie', '因为了解', '汪苏泷'],
-    ['canon-in-d-major', 'Canon in D Major', '']
-  ];
-  const preferenceKey = 'birthday-background-music';
-  const trackKey = 'birthday-track';
-  const canon = 4;
-  const volume = .28;
-  const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
-  function save(key, value) { try { localStorage.setItem(key, value); } catch { /* session only */ } }
-
-  const remembered = tracks.findIndex(([id]) => id === read(trackKey));
-  let selected = remembered < 0 ? canon : remembered;
-  let enabled = read(preferenceKey) !== 'off';
+  const audio = document.getElementById('background-music');
+  const button = document.getElementById('music-toggle');
+  const label = document.getElementById('music-toggle-label');
+  const status = document.getElementById('music-status');
+  const intro = document.getElementById('intro');
+  const storageKey = 'birthday-background-music';
+  const introPosition = .075;
+  const urls = ['audio/canon-in-d-major.m4a?v=2', 'audio/canon-in-d-major.mp3?v=2']
+    .map(path => new URL(path, document.baseURI).href);
+  const preferredSource = audio.canPlayType('audio/mp4') ? 0 : 1;
+  let source = preferredSource;
+  let enabled = true;
+  try { enabled = localStorage.getItem(storageKey) !== 'off'; } catch { /* session only */ }
   let countdown = !intro.hidden;
-  let resource = 'idle', playback = 'paused', reason = '';
-  let generation = 0, guard = 0, unlockGuard = 0;
-  let warming = false, attemptedUnlock = false;
-  let fallback = false, resumeAt = null, failedPosition = 0;
-  let canRecoverLoop = true, loopTail = -Infinity;
-  let startedAt = 0, progressAt = 0, bufferedEnd = 0, lastPosition = 0;
-  let pendingPlay = false;
+  let phase = 'paused', generation = 0, startTimer = 0, warmTimer = 0;
+  let warm = false, warmAttempted = false, message = '';
+  let seekTo = null, retryAt = introPosition;
+  let lastAdvance = 0, lastTime = 0, highWater = 0, loadActivity = 0, loadStarted = 0;
+  let loopTail = -Infinity, loopRecovered = false;
   const events = [];
+  const debug = new URLSearchParams(location.search).has('music-debug');
   function log(event, detail = {}) {
-    const entry = {event, t: performance.now(), song: tracks[selected][0], position: audio.currentTime,
-      resource, playback, readyState: audio.readyState, networkState: audio.networkState, ...detail};
+    const entry = {event, t: performance.now(), phase, position: audio.currentTime,
+      muted:audio.muted, paused:audio.paused, readyState:audio.readyState, ...detail};
     events.push(entry);
-    if (events.length > 400) events.shift();
-    if (new URLSearchParams(location.search).has('music-debug')) console.debug('[birthday-music]', entry);
+    if (events.length > 500) events.shift();
+    if (debug) console.debug('[birthday-music]',entry);
   }
-  const rows = tracks.map(([, title, artist], index) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.setAttribute('aria-label', artist ? title + ' · ' + artist : title);
-    row.dataset.track = index;
-    const number = document.createElement('small');
-    number.textContent = '0' + (index + 1);
-    const name = document.createElement('span');
-    name.textContent = title;
-    const mark = document.createElement('i');
-    mark.setAttribute('aria-hidden','true');
-    row.append(number, name, mark);
-    list.append(row);
-    return row;
-  });
-  const playing = () => playback === 'playing' && !audio.paused && !audio.muted;
-  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
-  function render() {
-    const live = playing();
-    const busy = playback === 'loading' || playback === 'buffering';
-    const text = countdown ? (enabled ? '蛋糕成形时播放' : '已关闭') :
-      ({playing:'正在播放', buffering:'缓冲中', loading:'加载中', blocked:'请点播放', error:'播放失败', paused:'已暂停'})[playback];
-    setText(stateLabel, text || '待播放');
-    setText(power, countdown ? (enabled ? '取消播放' : '预约播放') :
-      playback === 'error' ? '重试' : busy ? '停止' : live ? '暂停' : '播放');
-    setText(label, !countdown && busy ? text : playback === 'error' ? '点击重试' : playback === 'blocked' ? '点击播放' : '音乐');
-    setText(status, panel.hidden ? reason : '');
-    button.dataset.resourceState = resource;
-    button.dataset.playbackState = playback;
-    button.setAttribute('aria-label', '选择音乐 · ' + tracks[selected][1]);
+  function setEnabled(value) {
+    enabled = value;
+    try { localStorage.setItem(storageKey, value ? 'on' : 'off'); } catch { /* session only */ }
+  }
+  function render(next = phase, detail = message) {
+    phase = next;
+    message = detail;
+    const live = phase === 'playing' && !audio.paused && !audio.muted;
+    const busy = phase === 'loading' || phase === 'buffering';
     button.toggleAttribute('data-playing', live);
-    power.setAttribute('aria-pressed', String(live));
-    for (const [index, row] of rows.entries()) {
-      row.setAttribute('aria-pressed', String(selected === index));
-      row.toggleAttribute('data-live', selected === index && live);
-      setText(row.lastElementChild, selected === index && !live ? '✓' : '');
-    }
+    button.setAttribute('aria-pressed', String(live));
+    button.setAttribute('aria-busy', String(busy));
+    button.dataset.playbackState = phase;
+    button.dataset.resourceState = audio.error ? 'error' : audio.readyState >= 1 ? 'ready' : audio.src ? 'loading' : 'idle';
+    const caption = countdown ? '音乐' :
+      ({loading:'加载中',buffering:'缓冲中',blocked:'点击播放',error:'点击重试'})[phase] || '音乐';
+    if (label.textContent !== caption) label.textContent = caption;
+    const action = countdown ? (enabled ? '取消蛋糕成形时播放' : '预约蛋糕成形时播放') :
+      phase === 'blocked' ? '播放背景音乐' : phase === 'error' ? '重试背景音乐' :
+      (live || busy) ? '关闭背景音乐' : '开启背景音乐';
+    button.setAttribute('aria-label', action);
+    if (status.textContent !== detail) status.textContent = detail;
   }
-  function setPanel(open) {
-    panel.hidden = !open;
-    button.setAttribute('aria-expanded', String(open));
-    render();
-  }
-  function setState(value, message = '') {
-    playback = value;
-    reason = message;
-    render();
-  }
-  function url() {
-    const ext = selected === canon && !fallback && audio.canPlayType('audio/mp4') ? '.m4a?v=2' :
-      selected === canon ? '.mp3?v=2' : '.mp3';
-    return new URL('audio/' + tracks[selected][0] + ext, document.baseURI).href;
-  }
-  function cancelWork() {
+  function invalidate() {
     generation++;
-    clearTimeout(guard);
-    clearTimeout(unlockGuard);
-    pendingPlay = false;
-    warming = false;
+    clearTimeout(startTimer);
+    clearTimeout(warmTimer);
+    warm = false;
     return generation;
   }
-  function attach({reload = false, at = null} = {}) {
-    const src = url();
-    if (audio.src === src && !reload) return;
-    resumeAt = at ?? (selected === canon ? .075 : null);
-    resource = 'loading';
+  function attach(at = introPosition, force = false) {
+    const url = urls[source];
+    if (audio.src === url && !force) return;
+    seekTo = at;
     audio.preload = 'metadata';
-    audio.src = src;
-    if (reload) audio.load();
-    log('source', { source: src });
+    if (audio.src !== url) audio.src = url;
+    else audio.load();
+    log('source',{source:url});
   }
-  function fail(message, error) {
-    failedPosition = audio.currentTime;
-    cancelWork();
+  function failure(detail, error) {
+    retryAt = audio.currentTime || seekTo || introPosition;
+    invalidate();
     audio.pause();
     audio.muted = false;
-    setState('error',message);
-    log('error', { message, code: error?.code, name: error?.name });
+    render('error',detail);
+    log('error',{detail,code:error?.code,name:error?.name});
   }
-  function confirmPlaying() {
-    if (countdown || warming || !enabled || audio.paused || audio.muted || audio.readyState < 2) return;
-    if (playback !== 'loading' && playback !== 'buffering') return;
-    pendingPlay = false;
-    clearTimeout(guard);
-    resource = 'ready';
-    lastPosition = audio.currentTime;
-    progressAt = performance.now();
-    setState('playing');
+  function played() {
+    if (countdown || warm || !enabled || audio.paused || audio.muted || audio.readyState < 2 ||
+        !['loading','buffering'].includes(phase)) return;
+    clearTimeout(startTimer);
+    lastAdvance = performance.now();
+    lastTime = audio.currentTime;
+    render('playing','');
     log('playing');
   }
   function checkStart(token) {
-    if (token !== generation || playback !== 'loading') return;
+    if (token !== generation || phase !== 'loading') return;
     const now = performance.now();
-    if (now - progressAt >= 8000 || now - startedAt >= 24000) {
-      const text = audio.readyState < 1 ? '音频下载无响应，请重试' :
-        audio.readyState < 3 ? '音频数据不足，请重试' : '浏览器未开始播放，请重试';
-      fail(text);
-    } else guard = setTimeout(() => checkStart(token), 500);
+    if (now-loadActivity >= 8000 || now-loadStarted >= 24000) {
+      failure(audio.readyState < 1 ? '音频下载无响应，请点击重试' :
+        audio.readyState < 3 ? '音频数据不足，请点击重试' : '浏览器未开始播放，请点击重试');
+    } else startTimer = setTimeout(() => checkStart(token),500);
   }
-  function handlePlayError(error, token) {
-    if (token !== generation) return;
-    pendingPlay = false;
-    if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-      cancelWork();
-      setState('blocked','浏览器需要一次点击，请打开音乐面板点播放');
-      log('blocked',{name:error.name});
-    } else if (error.name === 'NotSupportedError') handleMediaError(audio.error, 4);
-    else if (error.name !== 'AbortError') fail('音乐无法播放，请重试',error);
+  function mediaError(error, code = error?.code) {
+    if (!enabled || code === 1 || phase === 'error') return;
+    if (source === 0 && (code === 3 || code === 4)) {
+      const at = audio.currentTime || introPosition;
+      invalidate();
+      source = 1;
+      if (countdown) { attach(at); render('paused',''); }
+      else start('mp3-fallback',at);
+      return;
+    }
+    failure(code === 3 ? '浏览器无法解码，请点击重试' :
+      code === 4 ? '浏览器无法读取音源，请点击重试' : '音频连接中断，请点击重试',error);
   }
-  function begin(origin, options) {
-    if (countdown || !enabled || pendingPlay || playing()) return;
-    const token = cancelWork();
+  function start(origin, at = introPosition, force = false) {
+    if (countdown || !enabled) return;
+    const token = invalidate();
     audio.muted = false;
-    try { audio.volume = volume; } catch { /* system volume */ }
-    attach(options);
-    pendingPlay = true;
-    startedAt = progressAt = performance.now();
-    bufferedEnd = 0;
-    setState('loading');
+    try { audio.volume = .28; } catch { /* system volume */ }
+    attach(at,force);
+    highWater = 0;
+    loadStarted = loadActivity = performance.now();
+    render('loading','');
     log('play-request',{origin});
-    try {
-      // The first play call on this path stays inside the original click.
-      Promise.resolve(audio.play()).then(() => {
-        if (token !== generation) return;
-        pendingPlay = false;
-        confirmPlaying();
-      }, error => handlePlayError(error, token));
-      guard = setTimeout(() => checkStart(token), 8000);
-    } catch (error) { handlePlayError(error, token); }
-  }
-  function handleMediaError(error, code = error?.code) {
-    if (code === 1 || !enabled) return;
-    if (selected === canon && !fallback && audio.src.includes('.m4a') && (code === 3 || code === 4)) {
-      const at = audio.currentTime;
-      cancelWork();
-      fallback = true;
-      if (!countdown) begin('canonical-mp3-fallback',{at});
-      else attach({at});
-      return;
-    }
-    resource = 'error';
-    const message = code === 3 ? '浏览器无法解码，请重试' : code === 4 ?
-      '浏览器无法读取音源，请重试' : '音频连接中断，请重试';
-    fail(message,error);
-  }
-  function changeEnabled(value) {
-    enabled = value;
-    save(preferenceKey, value ? 'on' : 'off');
-  }
-  function changeTrack(index) {
-    const retry = playback === 'error';
-    if (index !== selected) {
-      cancelWork();
-      audio.pause();
-      audio.removeAttribute('src');
-      selected = index;
-      fallback = false;
-      failedPosition = 0;
-      canRecoverLoop = true;
-      loopTail = -Infinity;
-      save(trackKey, tracks[index][0]);
-      resource = 'idle';
-      setState('paused');
-    }
-    changeEnabled(true);
-    if (countdown) { render(); return; }
-    begin('track', retry && audio.hasAttribute('src') ? {reload:true,at:failedPosition} : undefined);
-  }
-  function togglePlayback() {
-    if (countdown) {
-      changeEnabled(!enabled);
-      if (!enabled) { cancelWork(); audio.pause(); audio.muted = false; }
-      render();
-      return;
-    }
-    if (!audio.paused || pendingPlay || playback === 'buffering') {
-      changeEnabled(false);
-      cancelWork();
-      audio.pause();
-      setState('paused');
-      return;
-    }
-    changeEnabled(true);
-    const retry = playback === 'error';
-    if (retry && selected === canon) fallback = false;
-    begin('manual', retry ? {reload:true,at:failedPosition} : undefined);
-  }
-  function unlock(event) {
-    if (!event.isTrusted || attemptedUnlock || !enabled || !countdown ||
-        event.target.closest?.('#music-toggle, #music-panel')) return;
-    attemptedUnlock = true;
-    const token = generation;
-    warming = true;
-    attach();
-    audio.muted = true;
-    const settled = () => {
-      if (token !== generation || !warming) return;
-      clearTimeout(unlockGuard);
-      warming = false;
-      audio.pause();
-      audio.muted = false;
-      try { audio.currentTime = selected === canon ? .075 : 0; } catch { /* no metadata */ }
+    const rejected = error => {
+      if (token !== generation) return;
+      if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+        invalidate();
+        render('blocked','浏览器需要一次点击，请打开音乐');
+        log('blocked',{name:error.name});
+      } else if (error.name === 'NotSupportedError') mediaError(audio.error,4);
+      else if (error.name !== 'AbortError') failure('音乐无法播放，请点击重试',error);
     };
-    unlockGuard = setTimeout(settled,2500);
-    try { Promise.resolve(audio.play()).then(settled,settled); } catch { settled(); }
+    try {
+      // This call stays in the initiating click for manual starts.
+      Promise.resolve(audio.play()).then(() => { if (token === generation) played(); },rejected);
+      startTimer = setTimeout(() => checkStart(token),8000);
+    } catch (error) { rejected(error); }
+  }
+  function seekForOpening() {
+    if (audio.readyState >= 1) {
+      try { audio.currentTime = introPosition; } catch { /* wait for metadata */ }
+    }
+  }
+  function warmFromGesture(event, fromSwitch = false) {
+    if (!event.isTrusted || !countdown || !enabled || warmAttempted || (!fromSwitch && button.contains(event.target))) return;
+    warmAttempted = true;
+    const token = generation;
+    warm = true;
+    audio.muted = true;
+    attach();
+    const done = () => {
+      if (token !== generation || !warm) return;
+      clearTimeout(warmTimer);
+      warm = false;
+      audio.pause();
+      seekForOpening();
+      audio.muted = false;
+    };
+    warmTimer = setTimeout(done,2500);
+    try { Promise.resolve(audio.play()).then(done,done); } catch { done(); }
   }
   function endCountdown() {
     if (!countdown) return;
+    if (warm) audio.pause();
+    seekForOpening();
     countdown = false;
-    if (warming) {
-      audio.pause();
-      if (audio.readyState) audio.currentTime = selected === canon ? .075 : 0;
-    }
-    render();
-    if (enabled) begin('formation');
+    log('formation');
+    if (enabled) start('formation');
+    else render('paused','');
   }
-  function recoverLoop(ended = false) {
-    if (document.hidden || !enabled || countdown || !canRecoverLoop || audio.error ||
-        (!ended && (audio.currentTime > .75 || performance.now() - loopTail > 2200))) return false;
-    canRecoverLoop = false;
-    playback = 'paused';
+  function recoverLoop(ended) {
+    if (!enabled || countdown || document.hidden || loopRecovered || audio.error ||
+        (!ended && (audio.currentTime > .75 || performance.now()-loopTail > 2200))) return false;
+    loopRecovered = true;
     if (ended) audio.currentTime = 0;
-    log('loop-recovery');
-    begin('loop-recovery');
+    start('loop-recovery');
     return true;
   }
+
+  button.addEventListener('click', event => {
+    if (countdown) {
+      setEnabled(!enabled);
+      if (!enabled) { invalidate(); audio.pause(); audio.muted = false; }
+      else { warmAttempted = false; warmFromGesture(event,true); }
+      render('paused', enabled ? '蛋糕成形时播放音乐' : '已关闭背景音乐');
+      return;
+    }
+    if (['playing','loading','buffering'].includes(phase) && (phase !== 'playing' || !audio.paused)) {
+      setEnabled(false);
+      invalidate();
+      audio.pause();
+      render('paused','');
+      return;
+    }
+    setEnabled(true);
+    const retry = phase === 'error';
+    if (retry) source = preferredSource;
+    start('manual',retry ? retryAt : introPosition,retry);
+  });
   audio.addEventListener('loadedmetadata', () => {
-    resource = 'ready';
-    progressAt = performance.now();
-    if (resumeAt !== null) {
-      if (resumeAt > 0 && resumeAt < audio.duration) audio.currentTime = resumeAt;
-      resumeAt = null;
+    loadActivity = performance.now();
+    if (seekTo !== null) {
+      if (seekTo > 0 && seekTo < audio.duration) audio.currentTime = seekTo;
+      seekTo = null;
     }
     render();
   });
   audio.addEventListener('progress', () => {
-    const end = audio.buffered.length ? audio.buffered.end(audio.buffered.length - 1) : 0;
-    if (end > bufferedEnd) { bufferedEnd = end; if (playback === 'loading') progressAt = performance.now(); }
+    const end = audio.buffered.length ? audio.buffered.end(audio.buffered.length-1) : 0;
+    if (end > highWater) { highWater = end; loadActivity = performance.now(); }
   });
-  audio.addEventListener('playing', confirmPlaying);
+  audio.addEventListener('playing',played);
   audio.addEventListener('timeupdate', () => {
-    if (audio.paused || audio.muted || countdown) return;
-    const position = audio.currentTime;
-    if (audio.duration - position < 1.5) loopTail = performance.now();
-    if (position > 2 && audio.duration - position > 2) canRecoverLoop = true;
-    if (Math.abs(position - lastPosition) > .04) {
-      lastPosition = position;
-      progressAt = performance.now();
-      if (playback === 'buffering') confirmPlaying();
+    if (countdown || warm || audio.paused || audio.muted) return;
+    const t = audio.currentTime;
+    if (audio.duration-t < 1.5) loopTail = performance.now();
+    if (t > 2 && audio.duration-t > 2) loopRecovered = false;
+    if (Math.abs(t-lastTime) > .04) {
+      lastTime=t;
+      lastAdvance=performance.now();
+      if (phase === 'buffering') played();
     }
   });
-  for (const name of ['waiting','stalled']) audio.addEventListener(name, () => log(name));
+  for (const event of ['waiting','stalled']) audio.addEventListener(event, () => log(event));
   audio.addEventListener('pause', () => {
-    if (!audio.paused || warming || countdown ||
-        !['playing','buffering'].includes(playback)) return;
-    if (!recoverLoop(audio.ended)) setState('paused');
+    if (!audio.paused || warm || countdown || !['playing','buffering'].includes(phase)) return;
+    if (!recoverLoop(audio.ended)) render('paused','');
     log('native-pause');
   });
   audio.addEventListener('ended', () => { if (audio.ended) recoverLoop(true); });
-  audio.addEventListener('error', () => { if (audio.error) handleMediaError(audio.error); });
+  audio.addEventListener('error', () => { if (audio.error) mediaError(audio.error); });
   setInterval(() => {
     if (!enabled || countdown || document.hidden || audio.paused ||
-        !['playing','buffering'].includes(playback)) return;
-    const waited = performance.now() - progressAt;
-    if (waited > 22000) fail('缓冲连接已中断，请重试');
-    else if (waited > 1200 && playback === 'playing' && audio.readyState < 3) {
-      setState('buffering');
+        !['playing','buffering'].includes(phase)) return;
+    const waited = performance.now()-lastAdvance;
+    if (waited > 22000) failure('音频缓冲已中断，请点击重试');
+    else if (waited > 1200 && phase === 'playing' && audio.readyState < 3) {
+      render('buffering','');
       log('buffering');
     }
   },300);
   document.addEventListener('visibilitychange', () => {
-    log('visibility', {hidden:document.hidden});
+    log('visibility',{hidden:document.hidden});
     if (document.hidden) return;
-    progressAt = performance.now();
-    // Preserve the user's choice and position. A platform pause requires
-    // an actual new gesture unless this is a natural loop boundary.
-    if (audio.paused && ['playing','buffering'].includes(playback) && !recoverLoop(audio.ended)) setState('paused');
-    else if (!audio.paused && audio.readyState >= 3) confirmPlaying();
+    lastAdvance=performance.now();
+    if (audio.paused && ['playing','buffering'].includes(phase) && !recoverLoop(audio.ended)) render('paused','');
+    else if (!audio.paused && audio.readyState >= 3) played();
   });
-
   intro.addEventListener('birthday-countdown-start', () => {
     countdown = true;
-    cancelWork();
+    warmAttempted = false;
+    invalidate();
     audio.pause();
     audio.muted = false;
-    if (audio.readyState) audio.currentTime = selected === canon ? .075 : 0;
-    setState('paused');
+    seekForOpening();
+    render('paused','');
   });
-  intro.addEventListener('cakeFormationStart', endCountdown);
-  intro.addEventListener('birthday-opening-end', endCountdown);
-  window.addEventListener('click',unlock,{capture:true,passive:true});
-  button.addEventListener('click', () => setPanel(panel.hidden));
-  power.addEventListener('click', togglePlayback);
-  list.addEventListener('click', event => {
-    const row = event.target.closest('button[data-track]');
-    if (row) changeTrack(Number(row.dataset.track));
-  });
-  document.addEventListener('click', event => {
-    if (!panel.hidden && !button.contains(event.target) && !panel.contains(event.target)) setPanel(false);
-  },true);
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !panel.hidden) { setPanel(false); button.focus({preventScroll:true}); }
-  });
+  intro.addEventListener('cakeFormationStart',endCountdown);
+  // The opening watchdog also releases the page when its graphics are unavailable.
+  intro.addEventListener('birthday-opening-end',endCountdown);
+  window.addEventListener('click', warmFromGesture, {capture:true,passive:true});
+
   const snapshot = () => ({
-    version:VERSION, resource, playback, countdown, enabled, selected:tracks[selected][0],
+    version:VERSION, playback:phase, countdown, enabled, source:audio.currentSrc,
     position:audio.currentTime, duration:Number.isFinite(audio.duration) ? audio.duration : null,
-    paused:audio.paused, muted:audio.muted, volume:audio.volume, source:audio.currentSrc,
-    readyState:audio.readyState, networkState:audio.networkState, error:audio.error?.code ?? null
+    paused:audio.paused, muted:audio.muted, readyState:audio.readyState, networkState:audio.networkState
   });
-  window.__birthdayMusic = {version:VERSION,get state(){return snapshot();},snapshot,events:()=>events.slice()};
+  window.__birthdayMusic = { version:VERSION, get state(){return snapshot();}, snapshot, events:()=>events.slice() };
   render();
 })();
